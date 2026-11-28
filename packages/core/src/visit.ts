@@ -1,12 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { answerItems, imageSlots, loadChecklist, type Checklist } from "./reonic/checklist.js";
-import { indexSegments, loadTranscript } from "./reonic/transcript.js";
-import { assignPhotoIds, runStage1 } from "./stage1/run.js";
-import type { Stage1Result } from "./stage1/schema.js";
-import { runStage2 } from "./stage2/run.js";
-import type { Stage2Result } from "./stage2/schema.js";
-import { runStage3, type HumanLocks, type Stage3Result } from "./stage3/run.js";
+import { runPipeline, type ConversationSource, type PipelineResult, type StageModels } from "./pipeline.js";
+import { loadChecklist, type Checklist } from "./reonic/checklist.js";
+import { loadTranscript } from "./reonic/transcript.js";
+import { assignPhotoIds } from "./stage1/run.js";
+import type { HumanLocks } from "./stage3/run.js";
 
 export type ExpectedItem = { status: string[]; options?: string[]; contains?: string[]; exact?: boolean; anyOf?: boolean; note?: string };
 export type ExpectedSlot = { status: string[]; must?: string[]; may?: string[]; mustNot?: string[]; note?: string };
@@ -36,32 +34,27 @@ export async function loadVisit(id: string, dirs: VisitDirs): Promise<VisitFixtu
   return JSON.parse(await readFile(join(dirs.fixturesDir, "visits", `${id}.json`), "utf8")) as VisitFixture;
 }
 
-export type StageModels = Record<"stage1" | "stage2" | "stage3", { model: string; thinkingLevel?: string }>;
-export type VisitResult = { checklist: Checklist; stage1: Stage1Result[]; stage2: Stage2Result; stage3: Stage3Result };
+export type VisitResult = PipelineResult & { checklist: Checklist };
 
-/** Full pipeline for one visit. Never reads `visit.expected`. */
+/** The raw inputs of a fixture. Never includes `visit.expected`. */
+export async function visitInputs(visit: VisitFixture, dirs: VisitDirs, checklistPath?: string) {
+  const transcriptPath = resolveRef(visit.transcript, dirs);
+  // transcript-2.json → t2, so citations match the ids used in the fixtures.
+  const sourceId = `t${basename(transcriptPath).match(/\d+/)?.[0] ?? "1"}`;
+  const source: ConversationSource = { sourceId, name: basename(transcriptPath), transcript: await loadTranscript(transcriptPath) };
+  return {
+    checklist: await loadChecklist(checklistPath ?? resolveRef(visit.checklist, dirs)),
+    photos: assignPhotoIds(visit.photos.map((p) => resolveRef(p, dirs))),
+    sources: [source],
+  };
+}
+
 export async function runVisit(
   visit: VisitFixture,
   dirs: VisitDirs,
   opts: { models: StageModels; concurrency?: number; checklistPath?: string; locks?: HumanLocks; useCache?: boolean },
 ): Promise<VisitResult> {
-  const checklist = await loadChecklist(opts.checklistPath ?? resolveRef(visit.checklist, dirs));
-  const transcriptPath = resolveRef(visit.transcript, dirs);
-  const transcript = await loadTranscript(transcriptPath);
-  // transcript-2.json → t2, so citations match the ids used in the fixtures.
-  const sourceId = `t${basename(transcriptPath).match(/\d+/)?.[0] ?? "1"}`;
-  const { useCache } = opts;
-
-  const [stage1, stage2] = await Promise.all([
-    runStage1({
-      photos: assignPhotoIds(visit.photos.map((p) => resolveRef(p, dirs))),
-      slots: imageSlots(checklist),
-      ...opts.models.stage1,
-      concurrency: opts.concurrency,
-      useCache,
-    }),
-    runStage2({ sourceId, file: transcriptPath, transcript, items: answerItems(checklist), ...opts.models.stage2, useCache }),
-  ]);
-  const stage3 = await runStage3({ checklist, photos: stage1, conversation: stage2, segments: indexSegments(transcript, `${sourceId}_seg`), locks: opts.locks, ...opts.models.stage3, useCache });
-  return { checklist, stage1, stage2, stage3 };
+  const { checklistPath, ...rest } = opts;
+  const inputs = await visitInputs(visit, dirs, checklistPath);
+  return { checklist: inputs.checklist, ...(await runPipeline({ ...inputs, ...rest })) };
 }

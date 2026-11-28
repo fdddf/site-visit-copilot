@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  answerItems, applyVerdict, assignSlots, decideItem, gatekeeperIds, hazardFlags, imageSlots, loadChecklist, visibleItems,
+  answerItems, applyLock, applyVerdict, assignSlots, decideItem, gatekeeperIds, hazardFlags, imageSlots, loadChecklist, visibleItems, withoutClaimIds,
   type AnswerItem, type Claim, type EvidenceIndex, type ModelItem, type Stage1Result,
 } from "../src/index.js";
 
@@ -121,6 +121,19 @@ test("the verifier can only withdraw an answer, and an unverified answer is not 
   assert.equal(applyVerdict(filled, undefined).rule, "not_verified");
   const missing = decideItem(item("Radio"), model({}), idx);
   assert.equal(applyVerdict(missing, { supported: true, reason: "" }).status, "missing");
+});
+
+test("a human answer stays, and only evidence added later raises an alert", () => {
+  const ai = decideItem(item("Radio"), model({ photo: P("a") }), idx);
+  const lock = (seen: string[], part = "b") => applyLock(item("Radio"), ai, { value: { partIds: [part], text: "" }, seen });
+  assert.deepEqual([lock(["good"]).value?.partIds, lock(["good"]).rule, lock(["good"]).revalidationAlert], [["b"], "human_lock", undefined]);
+  assert.match(lock([]).revalidationAlert ?? "", /after your decision/);
+  assert.equal(lock([], "a").revalidationAlert, undefined);
+  assert.equal(applyLock(item("Radio"), ai, { value: null, seen: ["good"] }).status, "missing");
+});
+
+test("claim ids are removed from texts for planners", () => {
+  assert.equal(withoutClaimIds("Old meter (t3_c022) and one meter (t3_c024, note1_c001). Pipe (copper)."), "Old meter and one meter. Pipe (copper).");
 });
 
 test("signatures are never offered to the model", () => {

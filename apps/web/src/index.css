@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --color-paper: #f4f5f1;
+  --color-ink: #1b2523;
+  --color-muted: #5c6865;
+  --color-line: #d9ddd5;
+  --color-brand: #125e52;
+  --color-brand-soft: #e2efea;
+}
+
+@layer base {
+  body { @apply bg-paper text-ink antialiased; }
+  button, select, summary, label[role="button"] { @apply cursor-pointer; }
+  button:disabled { @apply cursor-not-allowed opacity-50; }
+  :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+  dialog { @apply m-auto; }
+  dialog::backdrop { background: rgb(20 30 28 / 0.6); }
+}
+
+@utility btn {
+  @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-line bg-white px-3 py-1.5 text-sm font-medium whitespace-nowrap hover:border-brand;
+}
+@utility btn-primary {
+  @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-md bg-brand px-3 py-1.5 text-sm font-medium whitespace-nowrap text-white hover:opacity-90;
+}
+@utility field {
+  @apply w-full rounded-md border border-line bg-white px-3 py-2 text-sm;
+}

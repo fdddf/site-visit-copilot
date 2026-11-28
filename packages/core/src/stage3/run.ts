@@ -5,7 +5,7 @@ import type { Stage2Result } from "../stage2/schema.js";
 import { JsonCache, sha256 } from "../util.js";
 import { gatekeeperIds, visibleItems } from "./conditions.js";
 import { renderSegments, type Segment } from "../reonic/transcript.js";
-import { applyVerdict, assignSlots, claimEvidence, decideItem, hazardFlags, isUsable, photoEvidence, type EvidenceIndex } from "./policy.js";
+import { applyLock, applyVerdict, assignSlots, claimEvidence, decideItem, hazardFlags, photoEvidence, withoutClaimIds, type EvidenceIndex } from "./policy.js";
 import { itemsPrompt, reviewPrompt, STAGE3_PROMPT_VERSION, verifyPrompt, type Intent } from "./prompt.js";
 import {
   ItemsOutput,
@@ -14,8 +14,8 @@ import {
   reviewResponseSchema,
   VerifyOutput,
   verifyResponseSchema,
-  type AnswerValue,
   type Flag,
+  type HumanLock,
   type ItemResult,
   type ModelItem,
   type SlotResult,
@@ -31,8 +31,7 @@ export type Stage3Result = {
   meta: { model: string; promptVersion: string; latencyMs: number };
 };
 
-/** Answers a planner set by hand. null = deliberately left empty. */
-export type HumanLocks = Map<string, AnswerValue | null>;
+export type HumanLocks = Map<string, HumanLock>;
 
 export async function runStage3(opts: {
   checklist: Checklist;
@@ -89,23 +88,7 @@ export async function runStage3(opts: {
       ai.status === "missing" && incomplete
         ? { ...ai, status: "stage_error", rule: "upstream_error", note: "Part of the evidence could not be analysed. Retry before treating this as missing." }
         : ai;
-    if (!locks.has(item.itemId)) return result;
-
-    // Human decisions are never overwritten. New evidence that disagrees is shown next to them instead.
-    const value = locks.get(item.itemId) ?? null;
-    const differs =
-      item.type !== "Freetext" &&
-      result.value !== null &&
-      (value === null || [...value.partIds].sort().join() !== [...result.value.partIds].sort().join());
-    return {
-      ...result,
-      status: value ? "filled" : "missing",
-      value,
-      confidence: 1,
-      rule: "human_lock",
-      lockedByHuman: true,
-      ...(differs ? { revalidationAlert: `The evidence suggests a different answer (${result.rule}). Please check.` } : {}),
-    };
+    return applyLock(item, result, locks.get(item.itemId));
   }
 
   async function answer(name: string, batch: AnswerItem[], isRetry = false): Promise<ItemResult[]> {
@@ -137,15 +120,15 @@ export async function runStage3(opts: {
       const answers = toCheck.map(({ item, result }) => {
         const cited = result.evidence;
         const citedClaims = claims.filter((c) => cited.some((e) => e.type === "transcript" && e.claimId === c.claimId));
-        const near = new Set(
-          opts.segments.filter((s) => citedClaims.some((c) => c.segmentIds.includes(s.segmentId))).flatMap((s) => [-2, -1, 0, 1, 2].map((d) => s.index + d)),
-        );
+        const citedSegments = opts.segments.filter((s) => citedClaims.some((c) => c.segmentIds.includes(s.segmentId)));
+        const sourceOf = (s: Segment) => s.segmentId.slice(0, s.segmentId.lastIndexOf("_"));
+        const isNear = (s: Segment) => citedSegments.some((c) => sourceOf(c) === sourceOf(s) && Math.abs(c.index - s.index) <= 2);
         return {
           item,
           answer: item.options.filter((o) => result.value!.partIds.includes(o.partId)).map((o) => o.text).join(" + "),
           photos: photos.filter((p) => cited.some((e) => e.type === "photo" && e.photoId === p.photoId)),
           claims: citedClaims,
-          excerpts: renderSegments(opts.segments.filter((s) => near.has(s.index))),
+          excerpts: renderSegments(opts.segments.filter(isNear)),
         };
       });
       const out = await call(`${name}_verify`, verifyPrompt(answers), verifyResponseSchema(toCheck.map((d) => d.item.itemId)), (j) => VerifyOutput.parse(j));
@@ -202,11 +185,12 @@ export async function runStage3(opts: {
 
   const flags = hazardFlags(photos);
   for (const f of review?.findings ?? []) {
-    const ph = photoEvidence(f.photoIds.filter((id) => isUsable(idx.photos.get(id))), idx);
+    // Show every photo the text talks about, even a poor one: hiding it would pair the text with the wrong picture.
+    const ph = photoEvidence(f.photoIds, idx);
     const cl = claimEvidence(f.claimIds, idx);
     // Same gate as for answers: no evidence, no flag. A contradiction needs both sides.
     if (f.kind === "contradiction" ? ph.length === 0 || cl.length === 0 : ph.length + cl.length === 0) continue;
-    flags.push({ type: f.kind, level: f.level, text: f.text, confidence: f.confidence, evidence: [...ph, ...cl] });
+    flags.push({ type: f.kind, level: f.level, text: withoutClaimIds(f.text), confidence: f.confidence, evidence: [...ph, ...cl] });
   }
   const rank = { high: 0, medium: 1, low: 2 };
   flags.sort((a, b) => rank[a.level] - rank[b.level] || b.confidence - a.confidence);

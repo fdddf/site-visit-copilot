@@ -4,18 +4,25 @@
  * Writes out/eval.json. A "wrong fill" is the dangerous error: a wrong value, or a value where none was justified.
  */
 import { mkdir, writeFile } from "node:fs/promises";
-import { answerItems, imageSlots, loadVisit, runVisit } from "@svc/core";
+import { randomUUID } from "node:crypto";
+import {
+  answerItems, clickhouseInsert, imageSlots, loadVisit, runVisit, spanRows, STAGE1_PROMPT_VERSION, STAGE2_PROMPT_VERSION, STAGE3_PROMPT_VERSION,
+} from "@svc/core";
 import { CONCURRENCY, DIRS, flag, opt, stageModels } from "./env.js";
 
 type Check = { visit: string; kind: "item" | "slot" | "flag" | "no_flag"; name: string; pass: boolean; wrongFill: boolean; detail: string; confidence?: number };
 const checks: Check[] = [];
 const models = stageModels();
 let stageErrors = 0;
+const runId = randomUUID();
+const prompts = [STAGE1_PROMPT_VERSION, STAGE2_PROMPT_VERSION, STAGE3_PROMPT_VERSION].join(" ");
 
 for (const id of (opt("visits") ?? "v1,v2,v3").split(",")) {
   const visit = await loadVisit(id, DIRS);
-  const { checklist, stage1, stage2, stage3 } = await runVisit(visit, DIRS, { models, concurrency: CONCURRENCY, useCache: !flag("no-cache") });
-  stageErrors += stage1.filter((p) => p.status !== "ok").length + (stage2.status === "ok" ? 0 : 1) + stage3.calls.filter((c) => !c.ok).length;
+  const result = await runVisit(visit, DIRS, { models, concurrency: CONCURRENCY, useCache: !flag("no-cache") });
+  const { checklist, stage1, conversations, stage3 } = result;
+  await clickhouseInsert("agent_spans", spanRows(`eval:${id}`, runId, result));
+  stageErrors += stage1.filter((p) => p.status !== "ok").length + conversations.filter((c) => c.status !== "ok").length + stage3.calls.filter((c) => !c.ok).length;
   console.log(`${id}: stage 3 took ${stage3.meta.latencyMs}ms (${stage3.calls.filter((c) => c.cached).length}/${stage3.calls.length} calls cached)`);
 
   const items = new Map(answerItems(checklist).map((i) => [i.itemId, i]));
@@ -81,4 +88,7 @@ console.log(`wrong fills: ${wrong} · stage errors: ${stageErrors}`);
 
 await mkdir("out", { recursive: true });
 await writeFile("out/eval.json", JSON.stringify({ models, checks }, null, 2));
+await clickhouseInsert("eval_results", checks.map((c) => ({
+  run_id: runId, model: models.stage3.model, prompts, visit_id: c.visit, kind: c.kind, name: c.name, pass: c.pass, wrong_fill: c.wrongFill, confidence: c.confidence ?? null,
+})));
 if (stageErrors) process.exitCode = 1;

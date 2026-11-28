@@ -13,4 +13,8 @@ export * from "./stage3/conditions.js";
 export * from "./stage3/policy.js";
 export * from "./stage3/prompt.js";
 export * from "./stage3/run.js";
+export * from "./pipeline.js";
 export * from "./visit.js";
+export * from "./partners/gradium.js";
+export * from "./partners/clickhouse.js";
+export * from "./partners/tavily.js";

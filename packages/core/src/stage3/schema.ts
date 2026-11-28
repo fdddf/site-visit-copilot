@@ -44,6 +44,9 @@ export type Flag = {
   evidence: Evidence[];
 };
 
+/** An answer set by a planner (null = deliberately empty), and the photos and conversations that existed at that time. */
+export type HumanLock = { value: AnswerValue | null; seen: string[] };
+
 const conf = z.number().min(0).max(1);
 
 const PhotoReading = z.object({ partIds: z.array(z.string()), text: z.string(), photoIds: z.array(z.string()), confidence: conf });

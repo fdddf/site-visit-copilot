@@ -1,7 +1,7 @@
 import type { AnswerItem, ImageSlot } from "../reonic/checklist.js";
 import type { Stage1Result } from "../stage1/schema.js";
 import type { Claim } from "../stage2/schema.js";
-import type { AnswerValue, Candidate, Evidence, Flag, ItemResult, ModelItem, SlotResult } from "./schema.js";
+import type { AnswerValue, Candidate, Evidence, Flag, HumanLock, ItemResult, ModelItem, SlotResult } from "./schema.js";
 
 /** Model confidences are poorly calibrated: these are starting points, to be checked against the evals. */
 export const CLEAR_PHOTO = 0.75;
@@ -47,7 +47,7 @@ export function decideItem(item: AnswerItem, m: ModelItem | undefined, idx: Evid
     value: AnswerValue | null,
     used: Candidate[],
     candidates: Candidate[],
-    note = m?.note ?? "",
+    note = withoutClaimIds(m?.note ?? ""),
   ): ItemResult => ({
     itemId: item.itemId,
     status,
@@ -117,6 +117,33 @@ export function applyVerdict(r: ItemResult, verdict: { supported: boolean; reaso
   if (!verdict) return { ...r, status: "needs_human", rule: "not_verified", value: null, confidence: 0, note: "This answer could not be double-checked. Please confirm it." };
   return { ...r, status: "needs_human", rule: "verifier_rejected", value: null, confidence: 0, note: verdict.reason };
 }
+
+/**
+ * Human decisions are never overwritten. The planner already weighed what they could see, so only evidence
+ * added after the decision that points to a different answer raises an alert.
+ */
+export function applyLock(item: AnswerItem, result: ItemResult, lock: HumanLock | undefined): ItemResult {
+  if (!lock) return result;
+  const { value } = lock;
+  const key = (v: AnswerValue | null) => [...(v?.partIds ?? [])].sort().join();
+  const differs = item.type !== "Freetext" && result.value !== null && key(value) !== key(result.value);
+  const seen = new Set(lock.seen);
+  const isNew = (e: Evidence) => !seen.has(e.type === "photo" ? e.photoId : e.claimId.slice(0, e.claimId.lastIndexOf("_")));
+  const { revalidationAlert: _, ...rest } = result;
+  return {
+    ...rest,
+    status: value ? "filled" : "missing",
+    value,
+    confidence: 1,
+    rule: "human_lock",
+    lockedByHuman: true,
+    ...(differs && result.evidence.some(isNew) ? { revalidationAlert: "Evidence added after your decision points to a different answer. Please check." } : {}),
+  };
+}
+
+/** Ids like (t3_c024) help the model cite, but mean nothing to a planner, who sees the evidence itself. */
+export const withoutClaimIds = (text: string) =>
+  text.replace(/\s*\((?:[a-z]+\d+_c\d+(?:,\s*|\s+and\s+)?)+\)/g, "");
 
 /** Deterministic photo-to-slot assignment: usable photos above the threshold, best first, capped per slot. */
 export function assignSlots(slots: ImageSlot[], photos: Stage1Result[], intents: Map<string, string[]> = new Map()): SlotResult[] {

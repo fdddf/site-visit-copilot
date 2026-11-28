@@ -7,10 +7,14 @@
     "stage2": "pnpm --filter @svc/cli stage2",
     "genimage": "pnpm --filter @svc/cli genimage",
     "models": "pnpm --filter @svc/cli models",
-    "typecheck": "tsc -b packages/core apps/cli",
+    "typecheck": "tsc -b packages/core apps/cli apps/server && tsc -p apps/web",
     "visit": "pnpm --filter @svc/cli visit",
     "eval": "pnpm --filter @svc/cli eval",
-    "test": "tsx --test packages/core/test/*.test.ts"
+    "test": "tsx --test packages/core/test/*.test.ts apps/server/test/*.test.ts",
+    "build": "pnpm --filter @svc/web build",
+    "start": "pnpm build && pnpm --filter @svc/server start",
+    "dev": "pnpm --filter @svc/web dev",
+    "api": "pnpm --filter @svc/server start"
   },
   "devDependencies": {
     "typescript": "^7.0.2",
