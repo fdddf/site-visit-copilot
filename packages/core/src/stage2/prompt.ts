@@ -2,7 +2,7 @@ import { describeAnswerItem, type AnswerItem } from "../reonic/checklist.js";
 import { renderSegments, type Segment } from "../reonic/transcript.js";
 
 /** Bump when the prompt or schema changes: it is part of the cache key. */
-export const STAGE2_PROMPT_VERSION = "s2-v1";
+export const STAGE2_PROMPT_VERSION = "s2-v2";
 
 export function stage2Prompt(opts: { meetingName?: string; segments: Segment[]; items: AnswerItem[] }): string {
   return `You are assisting a German solar / battery / heat-pump installer. Below is the transcript of an on-site visit
@@ -20,6 +20,9 @@ between a consultant and the homeowner(s)${opts.meetingName ? ` ("${opts.meeting
    - relatedItemIds: the checklist items this claim helps answer (may be empty).
    - suggestedOption: if a related item has options, the exact option text this claim supports; else "".
    - confidence: how sure the claim is true given who said it and how.
+   - Decisions: when someone chooses between options or turns something down, state the outcome explicitly, including what was
+     rejected ("chose X, no separate Y"). Also cite the segments that explain the options, so the claim can be understood alone.
+     If explained constraints leave only one option, name that option and say why.
    Keep contradictions: if two people (or the same person later) say different things, extract both claims.
 3. photoIntents: every moment the consultant takes or retakes a photo ("let me take a picture of …"), with its subject.
 4. summary: 3-5 sentences a planner can read in 10 seconds.

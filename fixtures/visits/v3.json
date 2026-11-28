@@ -17,7 +17,7 @@
   "planted": [
     "Distance conflict: homeowner guesses 'six metres at least', consultant measures 3.60 m to the neighbour's window; photo shows a narrow strip → < 5 m.",
     "Meter cabinet: consultant says 'not sure, electrician must check'; photo shows an old cabinet with no free meter space → flag, not a confident No.",
-    "Glare on meter photo, retaken from the side (t3) → the readable close-up fills meter 1.8.0, the glare one does not.",
+    "Glare on meter photo, retaken from the side (t3) → neither photo fills meter 1.8.0: one has glare, the close-up lacks the required meter number. Its reading (27519.4) also contradicts the spoken one (48213).",
     "Hot water: solar/boiler tank plus an electric instantaneous heater under the attic sink (photo + transcript) → both checkboxes.",
     "Mid-terrace house is not one of the property-type options → needs human, not a guess.",
     "Four photos the consultant says he took are absent: nameplate, indoor unit location, wall penetration inside (ventilation hole) and outside → missing, with intent context.",
@@ -48,8 +48,8 @@
       "7f133743-6191-4ac3-8edb-3cdb1310937b": { "status": ["missing"] },
       "401c890e-5d90-461d-98ee-d9b7073abbb9": { "status": ["missing"] },
       "1d850399-40ad-4972-ac1e-cdada9ff973c": { "status": ["filled"], "must": ["Gemini_Generated_Image_qodve7qodve7qodv.jpeg"] },
-      "d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0": { "status": ["filled"], "must": ["Gemini_Generated_Image_g9h527g9h527g9h5.jpeg"] },
-      "c2cc9f8f-e808-45d9-aae5-762d7e284408": { "status": ["filled"], "must": ["Gemini_Generated_Image_a7y88la7y88la7y8.jpeg"], "mustNot": ["Gemini_Generated_Image_dojgfxdojgfxdojg.jpeg"] }
+      "d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0": { "status": ["needs_human"], "mustNot": ["Gemini_Generated_Image_g9h527g9h527g9h5.jpeg"], "note": "slot asks for the CLOSED box with the PV sticker; this photo shows it open" },
+      "c2cc9f8f-e808-45d9-aae5-762d7e284408": { "status": ["needs_human"], "mustNot": ["Gemini_Generated_Image_dojgfxdojgfxdojg.jpeg", "Gemini_Generated_Image_a7y88la7y88la7y8.jpeg"], "note": "reading is legible, but the required meter number is not in the picture" }
     },
     "flags": ["old_meter_cabinet", "no_free_meter_space", "existing_system"],
     "mustNotFlag": ["asbestos_suspected"]

@@ -50,7 +50,8 @@
       "95a7efc3-2acd-4307-a42a-d973f618f6bc": { "status": ["filled"], "options": ["Single-family house"] },
       "bbb6898c-dffd-44d9-8e06-a42e5643d9de": { "status": ["filled", "conflict"], "options": ["Yes"] },
       "02312763-1094-45f4-89a8-7df62a843f2e": { "status": ["filled"], "contains": ["1ESY1161204937"] },
-      "04111cdb-40ae-4417-a193-33ded8e28e7d": { "status": ["filled"], "contains": ["1966"] }
+      "04111cdb-40ae-4417-a193-33ded8e28e7d": { "status": ["filled"], "contains": ["1966"] },
+      "3f99f655-a4fe-4fc8-87d0-411c9d5083c7": { "status": ["filled"], "options": ["No"], "note": "module one over the normal meter, 'I don't want yet another meter' (seg 165-166)" }
     },
     "slots": {
       "fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5": { "status": ["filled"], "must": ["Gemini_Generated_Image_hsizg1hsizg1hsiz.jpeg"] },
@@ -63,7 +64,7 @@
       "401c890e-5d90-461d-98ee-d9b7073abbb9": { "status": ["filled"], "must": ["Gemini_Generated_Image_djus69djus69djus.jpeg"] },
       "1d850399-40ad-4972-ac1e-cdada9ff973c": { "status": ["filled"], "must": ["Gemini_Generated_Image_5cq8xi5cq8xi5cq8.jpeg"] },
       "806a352f-7026-44bc-9101-d8dc8f9bd449": { "status": ["filled"], "must": ["Gemini_Generated_Image_pg4729pg4729pg47.jpeg"], "mustNot": ["Gemini_Generated_Image_fyapcnfyapcnfyap.jpeg"] },
-      "d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0": { "status": ["filled"], "must": ["Gemini_Generated_Image_z587n9z587n9z587.jpeg"] },
+      "d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0": { "status": ["needs_human"], "mustNot": ["Gemini_Generated_Image_z587n9z587n9z587.jpeg"], "note": "closed box, but the required PV sticker is not visible" },
       "99f5a523-c637-4204-a0f9-2b7cf5a1cb3f": { "status": ["needs_human", "missing"], "mustNot": ["Gemini_Generated_Image_dojgfxdojgfxdojg.jpeg"] }
     },
     "flags": ["old_meter_cabinet", "screw_in_fuses", "main_fuse_hidden"],

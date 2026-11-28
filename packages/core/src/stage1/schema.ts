@@ -88,7 +88,7 @@ export const Stage1ModelOutput = z.object({
     issues: z.array(z.enum(QUALITY_ISSUES)),
     note: z.string(),
   }),
-  slotMatches: z.array(z.object({ partId: z.string(), confidence: conf, reason: z.string() })),
+  slotMatches: z.array(z.object({ partId: z.string(), confidence: conf, reason: z.string(), unmet: z.string() })),
   observations: z.array(
     z.object({ key: z.enum(Object.keys(OBSERVATION_KEYS) as [keyof typeof OBSERVATION_KEYS]), value: z.string(), confidence: conf }),
   ),
@@ -119,8 +119,8 @@ export function stage1ResponseSchema(slotPartIds: string[]): Record<string, unkn
         type: "array",
         items: {
           type: "object",
-          properties: { partId: { type: "string", enum: slotPartIds }, confidence: num, reason: str },
-          required: ["partId", "confidence", "reason"],
+          properties: { partId: { type: "string", enum: slotPartIds }, confidence: num, reason: str, unmet: str },
+          required: ["partId", "confidence", "reason", "unmet"],
         },
       },
       observations: {

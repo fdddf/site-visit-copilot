@@ -2,7 +2,7 @@ import { describeSlot, type ImageSlot } from "../reonic/checklist.js";
 import { OBSERVATION_KEYS } from "./schema.js";
 
 /** Bump when the prompt or schema changes: it is part of the cache key. */
-export const STAGE1_PROMPT_VERSION = "s1-v1";
+export const STAGE1_PROMPT_VERSION = "s1-v3";
 
 export function stage1Prompt(slots: ImageSlot[]): string {
   const obs = Object.entries(OBSERVATION_KEYS)
@@ -19,7 +19,7 @@ List every issue that would make a planner ask for a retake: blur, glare/reflect
 usable=false if the photo cannot serve its purpose.
 
 ## 3. Checklist photo slots
-Which of these upload slots should this photo go into? Only list slots it really fits (often 1, sometimes 0 or 2). Slots with the same title in different blocks are separate slots; list each that fits.
+Which of these upload slots should this photo go into? Only list slots it really fits (often 1, sometimes 0 or 2). If the photo shows the right subject but misses something the slot text explicitly requires (for example it asks for a closed cover and the cover is open, or a required sticker, label or number is not visible), still list the slot and name the missing requirement in unmet. Otherwise unmet is "". Judge only requirements written in the slot text; "if present" makes one optional. Slots with the same title in different blocks are separate slots; list each that fits.
 ${slots.map(describeSlot).join("\n")}
 
 ## 4. Observations

@@ -1,0 +1,42 @@
+{
+  "name": "Conditional demo (our own template, built from the same blocks)",
+  "type": "h360Offer",
+  "blocks": [
+    {
+      "name": "Scope", "textColor": "#000000", "backgroundColor": "#ffffff",
+      "segments": [{
+        "name": "Planned systems", "textColor": "#000000", "backgroundColor": "#ffffff",
+        "items": [
+          { "id": "scope", "type": "Checkbox", "title": "Which systems should be installed now?", "description": "Only systems the customer wants in this project, not ideas for later.",
+            "parts": [ { "id": "scope-pv", "text": "PV", "required": false }, { "id": "scope-hp", "text": "Heat pump", "required": false } ] }
+        ]
+      }]
+    },
+    {
+      "name": "PV", "textColor": "#000000", "backgroundColor": "#ffffff",
+      "conditionalAction": { "action": "show", "condition": { "type": "partFilled", "filled": true, "itemId": "scope", "partId": "scope-pv" } },
+      "segments": [{
+        "name": "Roof", "textColor": "#000000", "backgroundColor": "#ffffff",
+        "items": [
+          { "id": "pitch", "type": "Freetext", "title": "Roof pitch", "description": "", "required": true, "rows": 1, "isSingleLine": true },
+          { "id": "tile-photo", "type": "Image", "title": "Photo of a roof tile", "description": "",
+            "parts": [ { "id": "tile-photo-1", "title": "Roof tile close-up", "description": "", "required": true, "maxAttachments": 1, "allowedAttachmentType": "Image" } ] }
+        ]
+      }]
+    },
+    {
+      "name": "Heat pump", "textColor": "#000000", "backgroundColor": "#ffffff",
+      "conditionalAction": { "action": "show", "condition": { "type": "partFilled", "filled": true, "itemId": "scope", "partId": "scope-hp" } },
+      "segments": [{
+        "name": "Heating", "textColor": "#000000", "backgroundColor": "#ffffff",
+        "items": [
+          { "id": "fuel", "type": "Radio", "title": "Current heating fuel", "description": "", "required": true, "isDropdown": false,
+            "parts": [ { "id": "fuel-gas", "text": "Gas" }, { "id": "fuel-oil", "text": "Oil" }, { "id": "fuel-other", "text": "Other" } ] },
+          { "id": "oil-tanks", "type": "Freetext", "title": "Oil tanks: number and size", "description": "", "required": true, "rows": 1, "isSingleLine": true,
+            "conditionalAction": { "action": "show", "condition": { "type": "partFilled", "filled": true, "itemId": "fuel", "partId": "fuel-oil" } } },
+          { "id": "sign", "type": "Signature", "title": "Customer signature", "description": "", "required": true, "locksSegment": true, "signingPersonType": "Customer" }
+        ]
+      }]
+    }
+  ]
+}
