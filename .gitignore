@@ -10,3 +10,7 @@ dist/
 .DS_Store
 *.tsbuildinfo
 .data/
+apps/ios/*.xcodeproj/
+apps/ios/Generated/
+apps/ios/build/
+DerivedData/

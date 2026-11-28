@@ -164,6 +164,8 @@ export function createApp(deps: {
       id: visit.id, customer: visit.customer_name, address: visit.address, scheduledAt: visit.scheduled_at, status: visit.status,
       shots: imageSlots(visit.checklist).filter((s) => !hidden.has(s.partId)).map((s) => ({
         id: s.partId, section: s.segmentName, title: s.partTitle || s.itemTitle, help: s.description, required: s.required,
+        covered:
+          assets.some((a) => a.check_result?.fits?.includes(s.partId)) || visit.result?.stage3.slots.find((x) => x.partId === s.partId)?.status === "filled",
       })),
       tasks: tasks.filter((t) => t.status === "open").map((t) => ({ id: t.id, kind: t.kind, slot: t.part_id, title: t.title, instructions: t.instructions })),
       assets: assets.filter((a) => a.kind !== "transcript").map(assetView),

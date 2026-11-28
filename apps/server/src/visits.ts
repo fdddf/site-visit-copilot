@@ -13,7 +13,7 @@ export type VisitRow = {
   assignee_id: string | null; assignee_name: string | null; status: Status; version: number; result: PipelineResult | null;
   result_version: number | null; approved_at: string | null; updated_at: string;
 };
-export type PhotoCheck = { verdict: "ok" | "retake" | "wrong_subject"; message: string; caption: string };
+export type PhotoCheck = { verdict: "ok" | "retake" | "wrong_subject"; message: string; caption: string; fits: string[] };
 export type AssetRow = {
   id: string; visit_id: string; kind: "photo" | "voice" | "transcript"; label: string; name: string; sha256: string; mime: string; bytes: number;
   storage_key: string; captured_at: string; hint_part_id: string | null; task_id: string | null; transcript: Transcript | null; check_result: PhotoCheck | null;
@@ -49,13 +49,15 @@ export function photoCheck(photo: Stage1Result, hintPartId: string | null): Phot
   const o = photo.output;
   if (!o) throw new Error(photo.error ?? "The photo could not be checked");
   const caption = o.caption;
-  if (!o.quality.usable) return { verdict: "retake", message: o.quality.note || "The photo can't be used", caption };
+  // A usable photo counts for every slot it fits, whatever it was taken for.
+  const fits = o.quality.usable ? o.slotMatches.filter((m) => m.confidence >= MIN_SLOT_CONFIDENCE && !m.unmet.trim()).map((m) => m.partId) : [];
+  if (!o.quality.usable) return { verdict: "retake", message: o.quality.note || "The photo can't be used", caption, fits };
   if (hintPartId) {
     const match = o.slotMatches.find((m) => m.partId === hintPartId && m.confidence >= MIN_SLOT_CONFIDENCE);
-    if (!match) return { verdict: "wrong_subject", message: "This photo doesn't seem to show what was asked for", caption };
-    if (match.unmet.trim()) return { verdict: "retake", message: match.unmet.trim(), caption };
+    if (!match) return { verdict: "wrong_subject", message: "This photo doesn't seem to show what was asked for", caption, fits };
+    if (match.unmet.trim()) return { verdict: "retake", message: match.unmet.trim(), caption, fits };
   }
-  return { verdict: "ok", message: "", caption };
+  return { verdict: "ok", message: "", caption, fits };
 }
 
 export type NextStep = { kind: "photo" | "question"; id: string; title: string; detail: string; retake: boolean };

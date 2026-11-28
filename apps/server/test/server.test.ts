@@ -245,12 +245,14 @@ test("photo check on site: usable, right subject, requirement met", () => {
   const p = (usable: boolean, matches: object[]) =>
     ({ output: { caption: "c", quality: { usable, issues: [], note: "Blurry" }, slotMatches: matches } }) as never;
   const match = (unmet = "", confidence = 0.9) => ({ partId: SLOT, confidence, unmet, reason: "" });
-  assert.deepEqual(photoCheck(p(false, [match()]), SLOT), { verdict: "retake", message: "Blurry", caption: "c" });
+  assert.deepEqual(photoCheck(p(false, [match()]), SLOT), { verdict: "retake", message: "Blurry", caption: "c", fits: [] });
   assert.equal(photoCheck(p(true, []), SLOT).verdict, "wrong_subject");
   assert.equal(photoCheck(p(true, [match("", 0.3)]), SLOT).verdict, "wrong_subject");
   assert.equal(photoCheck(p(true, [match("Sticker not visible")]), SLOT).message, "Sticker not visible");
   assert.equal(photoCheck(p(true, [match()]), SLOT).verdict, "ok");
   assert.equal(photoCheck(p(true, []), null).verdict, "ok");
+  assert.deepEqual(photoCheck(p(true, [match()]), null).fits, [SLOT]);
+  assert.deepEqual(photoCheck(p(true, [match("Sticker not visible")]), null).fits, []);
 });
 
 test("next steps name required gaps, and the spoken version never mentions risks", () => {

@@ -1,0 +1,262 @@
+@preconcurrency import AVFoundation
+import Observation
+import PhotosUI
+import SwiftUI
+
+/// Owns the capture session. Its work runs on its own queue, because starting a camera blocks.
+nonisolated final class CameraSession: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
+    let session = AVCaptureSession()
+    private let output = AVCapturePhotoOutput()
+    private let queue = DispatchQueue(label: "camera")
+    private var isConfigured = false
+    private var continuation: CheckedContinuation<Data?, Never>? // only used on `queue`
+
+    /// Returns false if there is no camera, as in the simulator.
+    func start() async -> Bool {
+        await withCheckedContinuation { done in
+            queue.async { [self] in
+                if !isConfigured {
+                    guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+                          let input = try? AVCaptureDeviceInput(device: device) else { return done.resume(returning: false) }
+                    session.beginConfiguration()
+                    session.sessionPreset = .photo
+                    let canConfigure = session.canAddInput(input) && session.canAddOutput(output)
+                    if canConfigure {
+                        session.addInput(input)
+                        session.addOutput(output)
+                    }
+                    session.commitConfiguration()
+                    guard canConfigure else { return done.resume(returning: false) }
+                    isConfigured = true
+                }
+                session.startRunning()
+                done.resume(returning: session.isRunning)
+            }
+        }
+    }
+    func stop() {
+        queue.async { [self] in
+            session.stopRunning()
+            continuation?.resume(returning: nil)
+            continuation = nil
+        }
+    }
+    func takePhoto(flash: Bool) async -> Data? {
+        await withCheckedContinuation { done in
+            queue.async { [self] in
+                guard session.isRunning, continuation == nil else { return done.resume(returning: nil) }
+                continuation = done
+                let settings = AVCapturePhotoSettings()
+                settings.flashMode = flash && output.supportedFlashModes.contains(.on) ? .on : .off
+                output.capturePhoto(with: settings, delegate: self)
+            }
+        }
+    }
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: (any Error)?) {
+        let data = error == nil ? photo.fileDataRepresentation() : nil
+        queue.async { [self] in
+            continuation?.resume(returning: data)
+            continuation = nil
+        }
+    }
+}
+
+struct CameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+
+    final class PreviewView: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var previewLayer: AVCaptureVideoPreviewLayer? { layer as? AVCaptureVideoPreviewLayer }
+    }
+    func makeUIView(context: Context) -> PreviewView {
+        let view = PreviewView()
+        view.previewLayer?.session = session
+        view.previewLayer?.videoGravity = .resizeAspect
+        return view
+    }
+    func updateUIView(_ view: PreviewView, context: Context) {}
+}
+
+@Observable
+final class CameraModel {
+    enum Phase: Equatable { case starting, ready, denied, unavailable }
+    private(set) var phase = Phase.starting
+    private(set) var isBusy = false
+    var isFlashOn = false
+    var photo: PreparedPhoto?
+    var error: String?
+    @ObservationIgnored let camera = CameraSession()
+
+    func start() async {
+        guard await AVCaptureDevice.requestAccess(for: .video) else { return phase = .denied }
+        phase = await camera.start() ? .ready : .unavailable
+    }
+    func shoot() async {
+        isBusy = true
+        defer { isBusy = false }
+        await use(await camera.takePhoto(flash: isFlashOn))
+    }
+    func pick(_ item: PhotosPickerItem) async {
+        isBusy = true
+        defer { isBusy = false }
+        await use(try? await item.loadTransferable(type: Data.self))
+    }
+    private func use(_ data: Data?) async {
+        if let data, let prepared = await PhotoTools.prepare(data) { photo = prepared } else { error = String(localized: "That photo didn't work. Please try again.") }
+    }
+}
+
+struct CameraScreen: View {
+    @Environment(FieldStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let visitID: String
+    let target: CaptureTarget
+    @State private var model = CameraModel()
+    @State private var pickedItem: PhotosPickerItem?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let photo = model.photo {
+                PhotoReview(photo: photo, retake: { model.photo = nil }, use: { save(photo) })
+            } else {
+                VStack(spacing: 0) {
+                    CameraGuide(title: target.title, help: target.help, close: { dismiss() })
+                    CameraContent(phase: model.phase, session: model.camera.session)
+                    CameraControls(canShoot: model.phase == .ready && !model.isBusy, isFlashOn: $model.isFlashOn, pickedItem: $pickedItem) {
+                        Task { await model.shoot() }
+                    }
+                }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .task { await model.start() }
+        .onDisappear { model.camera.stop() }
+        .onChange(of: pickedItem) { _, item in
+            guard let item else { return }
+            pickedItem = nil
+            Task { await model.pick(item) }
+        }
+        .alert("Photo not saved", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {} message: { Text(model.error ?? "") }
+        .sensoryFeedback(.success, trigger: model.photo != nil) { _, isTaken in isTaken }
+    }
+
+    private func save(_ photo: PreparedPhoto) {
+        do {
+            try store.add(photo.jpeg, kind: .photo, visitID: visitID, shotID: target.shotID, taskID: target.taskID)
+            dismiss()
+        } catch {
+            model.error = error.localizedDescription
+        }
+    }
+}
+
+struct CameraGuide: View {
+    let title: String
+    let help: String
+    let close: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.title3.bold())
+                if !help.isEmpty { Text(help).font(.subheadline).foregroundStyle(.white.opacity(0.8)) }
+            }
+            Spacer()
+            Button("Close", systemImage: "xmark", action: close).labelStyle(.iconOnly).font(.title3).frame(width: 44, height: 44)
+        }
+        .foregroundStyle(.white)
+        .padding()
+    }
+}
+
+struct CameraContent: View {
+    let phase: CameraModel.Phase
+    let session: AVCaptureSession
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .starting: ProgressView()
+            case .ready: CameraPreview(session: session)
+            case .unavailable: ContentUnavailableView("No camera here", systemImage: "camera.slash", description: Text("Choose a photo from the library instead."))
+            case .denied:
+                ContentUnavailableView {
+                    Label("The camera is turned off", systemImage: "camera.slash")
+                } description: {
+                    Text("Allow camera access in Settings, or choose a photo from the library.")
+                } actions: {
+                    Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct CameraControls: View {
+    let canShoot: Bool
+    @Binding var isFlashOn: Bool
+    @Binding var pickedItem: PhotosPickerItem?
+    let shoot: () -> Void
+
+    var body: some View {
+        HStack {
+            PhotosPicker(selection: $pickedItem, matching: .images) { Image(systemName: "photo.on.rectangle").frame(width: 60, height: 60) }
+                .accessibilityLabel("Choose from library")
+            Spacer()
+            Button(action: shoot) {
+                Circle().fill(.white).frame(width: 68, height: 68).padding(5).overlay(Circle().stroke(.white, lineWidth: 4))
+            }
+            .opacity(canShoot ? 1 : 0.4)
+            .disabled(!canShoot)
+            .accessibilityLabel("Take photo")
+            Spacer()
+            Button { isFlashOn.toggle() } label: { Image(systemName: isFlashOn ? "bolt.fill" : "bolt.slash").frame(width: 60, height: 60) }
+                .accessibilityLabel("Flash")
+                .accessibilityValue(isFlashOn ? "On" : "Off")
+        }
+        .font(.title2)
+        .foregroundStyle(.white)
+        .padding()
+    }
+}
+
+struct PhotoReview: View {
+    let photo: PreparedPhoto
+    let retake: () -> Void
+    let use: () -> Void
+
+    private var warning: LocalizedStringKey? {
+        switch photo.issue {
+        case .blurry: "This looks blurry. Can you read all labels and numbers?"
+        case .tooDark: "This is very dark. Try it with the flash."
+        case .tooBright: "This is very bright. Try another angle or turn off the flash."
+        case nil: nil
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if let image = UIImage(data: photo.jpeg) {
+                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: .infinity).accessibilityLabel("Your photo")
+            }
+            if let warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.headline)
+                    .foregroundStyle(.attention)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if photo.issue == nil {
+                Button("Use photo", action: use).buttonStyle(.primary)
+                Button("Retake", action: retake).frame(minHeight: 44)
+            } else {
+                Button("Retake", action: retake).buttonStyle(.primary)
+                Button("Use it anyway", action: use).frame(minHeight: 44)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding()
+    }
+}

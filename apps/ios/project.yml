@@ -1,0 +1,58 @@
+name: SiteVisit
+options:
+  bundleIdPrefix: com.mzjpg
+  deploymentTarget: { iOS: "18.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  SiteVisit:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Site Visit
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiresFullScreen: true
+        NSCameraUsageDescription: Take the photos your office needs from this visit.
+        NSMicrophoneUsageDescription: Record spoken notes during a visit. They are turned into text for your office.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+        CFBundleURLTypes:
+          - CFBundleURLName: com.mzjpg.sitevisit.pair
+            CFBundleURLSchemes: [sitevisit]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mzjpg.sitevisit
+        TARGETED_DEVICE_FAMILY: "1"
+  SiteVisitTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies: [{ target: SiteVisit }]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+  SiteVisitUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: SiteVisit }]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+schemes:
+  SiteVisit:
+    build: { targets: { SiteVisit: all } }
+    test: { targets: [SiteVisitTests, SiteVisitUITests] }

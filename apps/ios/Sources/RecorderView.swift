@@ -1,0 +1,103 @@
+import AVFoundation
+import Observation
+import SwiftUI
+
+@Observable
+final class Recorder {
+    enum Phase: Equatable { case idle, recording, recorded, denied }
+    static let maximumDuration: TimeInterval = 120
+    private(set) var phase = Phase.idle
+    private(set) var elapsed: TimeInterval = 0
+    var error: String?
+    @ObservationIgnored private var recorder: AVAudioRecorder?
+    @ObservationIgnored private let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
+
+    func start() async {
+        guard await AVAudioApplication.requestRecordPermission() else { return phase = .denied }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .spokenAudio)
+            try session.setActive(true)
+            // The speech service takes 16-bit mono WAV, so nothing has to be converted later.
+            let recorder = try AVAudioRecorder(url: url, settings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 24_000, AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+            ])
+            guard recorder.record(forDuration: Self.maximumDuration) else { throw CocoaError(.fileWriteUnknown) }
+            self.recorder = recorder
+            elapsed = 0
+            phase = .recording
+            while phase == .recording {
+                // Also ends here when a phone call or the time limit stops the recording.
+                guard recorder.isRecording else { return stop() }
+                elapsed = recorder.currentTime
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        } catch {
+            self.error = String(localized: "The recording couldn't start. Please try again.")
+            phase = .idle
+        }
+    }
+    func stop() {
+        guard phase == .recording else { return }
+        recorder?.stop()
+        recorder = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        phase = .recorded
+    }
+    func data() throws -> Data { try Data(contentsOf: url) }
+    func discard() {
+        stop()
+        try? FileManager.default.removeItem(at: url)
+        phase = .idle
+    }
+}
+
+struct RecorderView: View {
+    @Environment(FieldStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let visitID: String
+    let taskID: String?
+    let prompt: String
+    @State private var recorder = Recorder()
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Text(prompt).font(.title3).multilineTextAlignment(.center)
+                Text(Duration.seconds(recorder.elapsed), format: .time(pattern: .minuteSecond))
+                    .font(.system(size: 56, weight: .semibold).monospacedDigit())
+                    .accessibilityLabel("Recording time")
+                if recorder.phase == .denied { Text("Allow microphone access in Settings to record notes.").foregroundStyle(.attention) }
+                if let error = recorder.error { Text(error).foregroundStyle(.attention) }
+                Spacer(minLength: 0)
+                switch recorder.phase {
+                case .idle, .denied:
+                    Button("Start recording", systemImage: "mic.fill") { Task { await recorder.start() } }.buttonStyle(.primary)
+                case .recording:
+                    Button("Stop", systemImage: "stop.fill") { recorder.stop() }.buttonStyle(.primary)
+                case .recorded:
+                    Button("Save note", systemImage: "checkmark", action: save).buttonStyle(.primary)
+                    Button("Record again") { recorder.discard() }.frame(minHeight: 44)
+                }
+            }
+            .padding(24)
+            .navigationTitle("Voice note")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(recorder.phase == .recording || recorder.phase == .recorded)
+        .onDisappear { recorder.discard() }
+        .sensoryFeedback(.start, trigger: recorder.phase == .recording) { _, isRecording in isRecording }
+    }
+
+    private func save() {
+        do {
+            try store.add(recorder.data(), kind: .voice, visitID: visitID, taskID: taskID)
+            dismiss()
+        } catch {
+            recorder.error = error.localizedDescription
+        }
+    }
+}
