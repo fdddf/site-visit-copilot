@@ -40,6 +40,7 @@ export async function runStage3(opts: {
   /** Full transcript: lets the verifier read what was said around a quote. */
   segments: Segment[];
   locks?: HumanLocks;
+  inputsIncomplete?: boolean;
   model: string;
   thinkingLevel?: string;
   cacheDir?: string;
@@ -80,7 +81,7 @@ export async function runStage3(opts: {
     }
   }
 
-  const incomplete = conversation.status === "stage_error" || photos.some((p) => p.status === "stage_error");
+  const incomplete = Boolean(opts.inputsIncomplete) || conversation.status === "stage_error" || photos.some((p) => p.status === "stage_error");
 
   function finalize(item: AnswerItem, ai: ItemResult): ItemResult {
     // If an earlier stage failed, "no evidence" may just be evidence we never extracted.

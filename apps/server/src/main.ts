@@ -1,52 +1,53 @@
 import { existsSync } from "node:fs";
-import { readdir } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { serve } from "@hono/node-server";
-import { loadChecklist, loadVisit, stageModelsFromEnv, visitInputs } from "@svc/core";
+import { loadChecklist, stageModelsFromEnv } from "@svc/core";
+import { createApp } from "./app.js";
+import { openDb } from "./db.js";
+import { ensureAdmin, seedDemo } from "./seed.js";
+import { CloudStorage, LocalStorage } from "./storage.js";
+import { Visits } from "./visits.js";
+import { Worker } from "./worker.js";
 
 process.chdir(resolve(import.meta.dirname, "../../.."));
 if (existsSync(".env")) process.loadEnvFile(".env");
-
-const { createApp } = await import("./app.js");
-const { Runner } = await import("./runner.js");
-const { VisitStore } = await import("./store.js");
-type Visit = import("./store.js").Visit;
-
 const env = process.env;
+const onCloudRun = Boolean(env.K_SERVICE);
+if (onCloudRun && (!env.DATABASE_URL || !env.GCS_BUCKET)) throw new Error("Cloud Run needs DATABASE_URL and GCS_BUCKET: its own disk is not kept");
+
+const db = await openDb({ url: env.DATABASE_URL, dataDir: ".data/pg" });
+const storage = env.GCS_BUCKET ? new CloudStorage(env.GCS_BUCKET, "/tmp/svc-files") : new LocalStorage(".data/files");
+const visits = new Visits(db, storage);
 const dirs = { dataDir: env.REONIC_DATA_DIR || "docs/data_reonic_big_hack", fixturesDir: "fixtures" };
 
-async function fromFixture(fixtureId: string): Promise<Visit> {
-  const fixture = await loadVisit(fixtureId, dirs);
-  const { checklist, photos, sources } = await visitInputs(fixture, dirs);
-  return {
-    id: fixtureId, fixtureId, title: fixture.title, checklist, locks: {},
-    photos: photos.map((p) => ({ ...p, name: basename(p.path) })),
-    sources: sources.map((s) => ({ ...s, kind: "transcript" })),
-  };
-}
+const admin = await ensureAdmin(db, {
+  email: env.ADMIN_EMAIL || "planner@demo.example", password: env.ADMIN_PASSWORD || undefined,
+  passwordFile: ".data/first-login.txt", allowGenerated: !onCloudRun,
+});
+if (env.SEED_DEMO === "1" || !onCloudRun) await seedDemo(db, visits, admin, dirs);
 
-const store = new VisitStore(".data/visits.db");
-for (const file of (await readdir("fixtures/visits")).filter((f) => f.endsWith(".json")).sort()) {
-  const id = basename(file, ".json");
-  if (store.get(id)) continue;
-  try {
-    store.save(await fromFixture(id));
-  } catch (err) {
-    console.warn(`Demo visit ${id} skipped (is REONIC_DATA_DIR set?):`, err instanceof Error ? err.message : err);
-  }
-}
+const worker = new Worker(db, storage, { models: stageModelsFromEnv(), photoConcurrency: Number(env.STAGE1_CONCURRENCY || 8) });
+worker.start();
 
 const app = createApp({
-  store,
-  runner: new Runner(store, { models: () => stageModelsFromEnv(), concurrency: Number(env.STAGE1_CONCURRENCY || 8) }),
-  uploadDir: ".data/uploads",
-  defaultChecklist: () => loadChecklist(join(dirs.dataDir, "checklist.example.en.json")),
-  resetFixture: fromFixture,
-  evalFile: "out/eval.json",
-  webDir: "apps/web/dist",
-  password: env.APP_PASSWORD || undefined,
+  db, storage, visits,
+  defaultChecklist: async () => {
+    const path = join(dirs.dataDir, "checklist.example.en.json");
+    return existsSync(path) ? loadChecklist(path) : undefined;
+  },
+  evalFile: "out/eval.json", webDir: "apps/web/dist", secureCookies: onCloudRun, trustProxy: onCloudRun,
 });
-// Loopback only. To use it on a phone, set APP_PASSWORD and put an HTTPS tunnel in front.
-serve({ fetch: app.fetch, port: Number(env.PORT || 8787), hostname: "127.0.0.1" }, (i) =>
-  console.log(`Site Visit Copilot: http://localhost:${i.port}${env.APP_PASSWORD ? " (password protected)" : ""}`),
+const server = serve({ fetch: app.fetch, port: Number(env.PORT || 8787), hostname: onCloudRun ? "0.0.0.0" : env.HOST || "127.0.0.1" }, (i) =>
+  console.log(`Site Visit Copilot: http://localhost:${i.port}`),
 );
+
+let stopping = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.on(signal, () => {
+    if (stopping) return;
+    stopping = true;
+    server.close();
+    // Cloud Run allows 10 seconds. A job that isn't finished by then is picked up again when its lease runs out.
+    const timeout = new Promise((r) => setTimeout(r, 8000));
+    void Promise.race([worker.stop(), timeout]).then(() => db.close()).finally(() => process.exit(0));
+  });

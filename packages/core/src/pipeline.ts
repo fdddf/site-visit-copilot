@@ -48,6 +48,8 @@ export async function runPipeline(opts: {
   photos: PhotoInput[];
   sources: ConversationSource[];
   locks?: HumanLocks;
+  /** Some evidence could not be read (e.g. a failed transcription), so nothing may be reported as "missing". */
+  inputsIncomplete?: boolean;
   models: StageModels;
   concurrency?: number;
   useCache?: boolean;
@@ -69,7 +71,7 @@ export async function runPipeline(opts: {
   opts.onProgress?.("Cross-checking photos and conversation");
   const segments = sources.flatMap((s) => indexSegments(s.transcript, `${s.sourceId}_seg`));
   const stage3 = await runStage3({
-    checklist, photos: stage1, conversation: mergeConversations(conversations), segments, locks: opts.locks, ...models.stage3, useCache,
+    checklist, photos: stage1, conversation: mergeConversations(conversations), segments, locks: opts.locks, inputsIncomplete: opts.inputsIncomplete, ...models.stage3, useCache,
   });
   return { stage1, conversations, segments, stage3 };
 }
