@@ -1,0 +1,11 @@
+{
+  "name": "@svc/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stage1": "tsx src/stage1.ts",
+    "models": "tsx src/models.ts"
+  },
+  "dependencies": { "@svc/core": "workspace:*" }
+}

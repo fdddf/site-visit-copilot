@@ -1,0 +1,11 @@
+# Reonic hackathon data: use only for this hackathon, never commit
+docs/
+node_modules/
+.env
+.env.*
+!.env.example
+.cache/
+out/
+dist/
+.DS_Store
+*.tsbuildinfo
