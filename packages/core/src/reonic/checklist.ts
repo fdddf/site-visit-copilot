@@ -93,3 +93,38 @@ export function describeSlot(s: ImageSlot): string {
   const desc = s.description ? ` (${s.description.replace(/\s+/g, " ").slice(0, 200)})` : "";
   return `${s.partId}: [${s.blockName} › ${s.segmentName}] ${title}${desc}`;
 }
+
+/** A fillable non-image item (Radio, Checkbox, Freetext) as a model should see it. */
+export type AnswerItem = {
+  itemId: string;
+  type: "Radio" | "Checkbox" | "Freetext";
+  blockName: string;
+  segmentName: string;
+  title: string;
+  description: string;
+  options: Array<{ partId: string; text: string }>;
+};
+
+export function answerItems(checklist: Checklist): AnswerItem[] {
+  const out: AnswerItem[] = [];
+  for (const { block, segment, item } of walkItems(checklist)) {
+    if (item.type !== "Radio" && item.type !== "Checkbox" && item.type !== "Freetext") continue;
+    const it = item as Extract<ChecklistItem, { type: "Radio" | "Checkbox" | "Freetext" }>;
+    out.push({
+      itemId: it.id,
+      type: it.type,
+      blockName: block.name,
+      segmentName: segment.name,
+      title: it.title,
+      description: it.description ?? "",
+      options: "parts" in it ? it.parts.map((p) => ({ partId: p.id, text: p.text })) : [],
+    });
+  }
+  return out;
+}
+
+export function describeAnswerItem(a: AnswerItem): string {
+  const opts = a.options.length ? ` options: ${a.options.map((o) => `"${o.text}"`).join(", ")}` : "";
+  const desc = a.description ? ` — ${a.description.replace(/\s+/g, " ").slice(0, 160)}` : "";
+  return `${a.itemId}: [${a.blockName} › ${a.segmentName}] (${a.type}) ${a.title}${desc}${opts}`;
+}

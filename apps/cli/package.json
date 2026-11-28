@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "stage1": "tsx src/stage1.ts",
+    "stage2": "tsx src/stage2.ts",
     "models": "tsx src/models.ts"
   },
   "dependencies": { "@svc/core": "workspace:*" }
