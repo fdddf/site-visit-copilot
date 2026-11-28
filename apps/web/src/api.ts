@@ -1,17 +1,28 @@
 import type { AnswerValue, Checklist, Segment, Stage1Result, Stage3Result } from "@svc/core";
 
-export type VisitSummary = { id: string; title: string; analysed: boolean };
-export type VisitView = {
-  id: string;
-  title: string;
-  isDemo: boolean;
-  checklist: Checklist;
-  photos: Array<{ photoId: string; name: string; addedLater?: boolean }>;
-  sources: Array<{ sourceId: string; name: string; kind: "transcript" | "voice_note" }>;
-  result?: { stage1: Stage1Result[]; segments: Segment[]; stage3: Stage3Result; summary: string[] };
-  run: { running: boolean; progress: string; error?: string };
+export type Status = "scheduled" | "in_progress" | "submitted" | "in_review" | "needs_field" | "approved";
+export type Me = { name: string; role: string; features: { speech: boolean; traces: boolean; rules: boolean } };
+export type VisitCard = {
+  id: string; customer: string; address: string; scheduledAt: string; updatedAt: string; status: Status; assignee: string | null;
+  photos: number; conversations: number; openTasks: number; filled: number; total: number; conflicts: number; open: number; highRisks: number;
 };
-export type Config = { gradium: boolean; clickhouse: boolean; tavily: boolean };
+export type Step = { kind: "photo" | "question"; id: string; title: string; detail: string; retake: boolean };
+export type Asset = {
+  id: string; kind: "photo" | "voice" | "transcript"; label: string; name: string; capturedAt: string; slot: string | null; transcript?: string | null;
+  check: { verdict: string; message: string } | null;
+};
+export type Task = { id: string; kind: "photo" | "question"; title: string; instructions: string; status: "open" | "done" | "cancelled"; created_at: string };
+export type Activity = { id: number; actor: string; type: string; data: Record<string, unknown>; created_at: string };
+export type Visit = {
+  id: string; customer: string; address: string; scheduledAt: string; status: Status; assignee: { id: string; name: string } | null;
+  checklist: Checklist; assets: Asset[]; tasks: Task[]; activity: Activity[]; steps: Step[];
+  result: null | { stage1: Stage1Result[]; segments: Segment[]; stage3: Stage3Result; summary: string[] };
+  analysis: { running: boolean; progress: string; failed: boolean; current: boolean; transcriptionFailed: boolean };
+};
+export type Team = {
+  people: Array<{ id: string; name: string; role: "admin" | "planner" | "field" }>;
+  devices: Array<{ id: string; userId: string; name: string; lastSeenAt: string | null }>;
+};
 export type Rule = { title: string; url: string; excerpt: string };
 export type Lab = {
   evalReport: null | { checks: Array<{ visit: string; kind: string; name: string; pass: boolean; wrongFill: boolean; detail: string }> };
@@ -23,34 +34,57 @@ export type Lab = {
   };
 };
 
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
-  const res = await fetch(`/api${path}`, { ...init, headers: { ...init.headers, "x-requested-with": "svc" } });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error ?? (res.status === 413 ? "That upload is too large" : `Request failed (${res.status})`));
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public data: Record<string, unknown>) {
+    super(message);
   }
-  return res;
 }
-const json = async <T,>(path: string, init?: RequestInit) => (await request(path, init)).json() as Promise<T>;
-const visitPath = (id: string, rest = "") => `/visits/${encodeURIComponent(id)}${rest}`;
+/** Called when the session has ended, so the app can show the sign-in page. */
+export const session = { onEnd: () => {} };
+
+async function request<T>(method: string, path: string, body?: unknown, raw?: { bytes: ArrayBuffer; headers: Record<string, string> }): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: { "x-requested-with": "svc", ...(raw ? raw.headers : body === undefined ? {} : { "content-type": "application/json" }) },
+    body: raw ? raw.bytes : body === undefined ? undefined : JSON.stringify(body),
+  }).catch(() => {
+    throw new ApiError(0, "No connection to the server", {});
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (res.ok) return data as T;
+  if (res.status === 401 && path !== "/login") session.onEnd();
+  throw new ApiError(res.status, typeof data.error === "string" ? data.error : `Request failed (${res.status})`, data);
+}
+const visit = (id: string, rest = "") => `/visits/${encodeURIComponent(id)}${rest}`;
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
 export const api = {
-  config: () => json<Config>("/config"),
-  visits: () => json<VisitSummary[]>("/visits"),
-  visit: (id: string) => json<VisitView>(visitPath(id)),
-  create: (body: FormData) => json<{ id: string }>("/visits", { method: "POST", body }),
-  run: (id: string) => json<VisitView>(visitPath(id, "/run"), { method: "POST" }),
-  reset: (id: string) => json<VisitView>(visitPath(id, "/reset"), { method: "POST" }),
-  setAnswer: (id: string, itemId: string, value: AnswerValue | null) =>
-    json<VisitView>(visitPath(id, `/items/${encodeURIComponent(itemId)}`), {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }),
-    }),
-  unlock: (id: string, itemId: string) => json<VisitView>(visitPath(id, `/items/${encodeURIComponent(itemId)}`), { method: "DELETE" }),
-  addPhotos: (id: string, body: FormData) => json<VisitView>(visitPath(id, "/photos"), { method: "POST", body }),
-  addNote: (id: string, wav: Blob) => json<{ text: string }>(visitPath(id, "/notes"), { method: "POST", body: wav }),
-  readiness: (id: string) => json<{ text: string }>(visitPath(id, "/readiness")),
-  readinessAudio: async (id: string) => (await request(visitPath(id, "/readiness.wav"))).blob(),
-  rules: (type: string) => json<Rule[]>(`/rules/${encodeURIComponent(type)}`),
-  lab: () => json<Lab>("/lab"),
-  photoUrl: (id: string, photoId: string) => `/api${visitPath(id, `/photos/${encodeURIComponent(photoId)}`)}`,
+  me: () => request<Me>("GET", "/me"),
+  login: (email: string, password: string) => request<{ name: string }>("POST", "/login", { email, password }),
+  logout: () => request<unknown>("POST", "/logout"),
+  visits: () => request<VisitCard[]>("GET", "/visits"),
+  createVisit: (v: { customer: string; address: string; scheduledAt: string; assigneeId: string | null; checklist?: unknown }) => request<{ id: string }>("POST", "/visits", v),
+  visit: (id: string) => request<Visit>("GET", visit(id)),
+  act: (id: string, action: "analyse" | "reopen") => request<Visit>("POST", visit(id, `/${action}`)),
+  approve: (id: string, acceptOpen: boolean) => request<Visit>("POST", visit(id, "/approve"), { acceptOpen }),
+  assign: (id: string, assigneeId: string | null) => request<Visit>("POST", visit(id, "/assign"), { assigneeId }),
+  sendBack: (id: string, tasks: Array<{ kind: Step["kind"]; targetId: string; instructions: string }>) => request<Visit>("POST", visit(id, "/send-back"), { tasks }),
+  setAnswer: (id: string, itemId: string, value: AnswerValue | null) => request<Visit>("PUT", visit(id, `/answers/${encodeURIComponent(itemId)}`), { value }),
+  unlock: (id: string, itemId: string) => request<Visit>("DELETE", visit(id, `/answers/${encodeURIComponent(itemId)}`)),
+  addTranscript: (id: string, name: string, transcript: unknown) => request<Visit>("POST", visit(id, "/transcript"), { id: crypto.randomUUID(), name, transcript }),
+  async addPhoto(id: string, file: File) {
+    const bytes = await file.arrayBuffer();
+    const query = new URLSearchParams({ kind: "photo", name: file.name, capturedAt: new Date().toISOString() });
+    const sha256 = hex(await crypto.subtle.digest("SHA-256", bytes));
+    return request<unknown>("PUT", visit(id, `/assets/${crypto.randomUUID()}?${query}`), undefined, { bytes, headers: { "content-type": file.type, "x-content-sha256": sha256 } });
+  },
+  team: () => request<Team>("GET", "/team"),
+  addWorker: (name: string) => request<{ id: string }>("POST", "/team", { name }),
+  pairingCode: (userId: string) => request<{ code: string; minutes: number }>("POST", `/team/${userId}/pairing-code`),
+  revokeDevice: (id: string) => request<unknown>("DELETE", `/devices/${id}`),
+  rules: (type: string) => request<Rule[]>("GET", `/rules/${encodeURIComponent(type)}`),
+  lab: () => request<Lab>("GET", "/lab"),
+  /** Accepts an asset id or a label such as photo_001. */
+  assetUrl: (id: string, asset: string) => `/api${visit(id, `/assets/${encodeURIComponent(asset)}`)}`,
+  exportUrl: (id: string) => `/api${visit(id, "/export")}`,
 };

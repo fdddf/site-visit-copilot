@@ -2,29 +2,35 @@
 
 @theme {
   --font-sans: "Avenir Next", "Segoe UI", system-ui, sans-serif;
-  --color-paper: #f4f5f1;
-  --color-ink: #1b2523;
-  --color-muted: #5c6865;
-  --color-line: #d9ddd5;
-  --color-brand: #125e52;
-  --color-brand-soft: #e2efea;
+  --color-canvas: #f3f5f2;
+  --color-ink: #17211e;
+  --color-muted: #56625e;
+  --color-line: #dbe1dc;
+  --color-brand: #0d6455;
+  --color-brand-soft: #e1f0eb;
+  --color-side: #12332c;
+  --color-warn: #8f4308;
+  --color-warn-soft: #fdeedd;
+  --color-risk: #a51d24;
+  --color-risk-soft: #fdeaea;
 }
 
 @layer base {
-  body { @apply bg-paper text-ink antialiased; }
-  button, select, summary, label[role="button"] { @apply cursor-pointer; }
-  button:disabled { @apply cursor-not-allowed opacity-50; }
+  body { @apply bg-canvas text-ink antialiased; font-size: 15px; }
+  button, select, summary { @apply cursor-pointer; }
+  button:disabled, select:disabled { @apply cursor-not-allowed opacity-50; }
   :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
   dialog { @apply m-auto; }
-  dialog::backdrop { background: rgb(20 30 28 / 0.6); }
+  dialog::backdrop { background: rgb(14 26 23 / 0.55); }
+  h1, h2, h3 { text-wrap: balance; }
 }
 
 @utility btn {
-  @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-line bg-white px-3 py-1.5 text-sm font-medium whitespace-nowrap hover:border-brand;
+  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line bg-white px-3.5 text-sm font-medium whitespace-nowrap hover:border-brand;
 }
 @utility btn-primary {
-  @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-md bg-brand px-3 py-1.5 text-sm font-medium whitespace-nowrap text-white hover:opacity-90;
+  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold whitespace-nowrap text-white hover:bg-side;
 }
 @utility field {
-  @apply w-full rounded-md border border-line bg-white px-3 py-2 text-sm;
+  @apply min-h-10 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm;
 }

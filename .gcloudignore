@@ -1,0 +1,14 @@
+.git
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.env
+.env.*
+.data
+.cache
+out
+apps/ios
+# Only the demo data is needed, and only in the private container image. It is never in Git.
+docs/*
+!docs/data_reonic_big_hack
+docs/data_reonic_big_hack/*.zip

@@ -1,10 +1,34 @@
 # Site Visit Copilot
 
-Turns the photos and conversation from a home visit into a filled installer checklist, with the evidence for every
-answer and flags for what is missing, contradictory or easy to overlook. Built for the Reonic track at Big Berlin Hack 2026.
+**Get it right on the first visit.** An iPhone app guides field workers through a home visit and checks every photo on
+site. AI compares photos and conversations and fills the installer's checklist, with evidence for every answer. The
+planner reviews it, sends open points back to the worker, approves it and exports it. Built for the Reonic track at
+Big Berlin Hack 2026.
+
+It is not another project management tool. It is the quality check between the house and the planning desk.
+
+```
+Plan visit → guided capture → photo check on site → "before you leave" check → submit
+           → AI comparison → planner review → send back or approve → export
+```
 
 **The model proposes, code decides.** Gemini reads photos and conversations. Tested code decides what gets filled in,
 and nothing is filled without evidence.
+
+## The product
+
+| Part | What it does |
+| --- | --- |
+| **Field app** (`apps/ios`, SwiftUI) | Today's visits, a guided photo list, instant blur and exposure hints, AI feedback on each photo, voice notes, tasks from the office, and a check before leaving that can be read aloud. Photos and recordings are saved first and uploaded in the background. Finishing a visit works offline too. |
+| **Planner workspace** (`apps/web`, React) | A board of all visits, review in checklist order with large photos and original quotes, risks first, one-click conflict decisions, send back, approval, export, team and phones. Updates live. |
+| **Server** (`apps/server`, Hono + Postgres) | Companies, roles and phone pairing, a visit workflow with an audit trail, repeat-safe checksummed uploads, and a durable job queue with leases and retries. |
+| **Pipeline** (`packages/core`) | Photo, conversation and reconciliation stages, with the rules that decide every answer. |
+
+How it stays reliable:
+- A visit can't be submitted until the server has **every file the phone captured**, and every follow-up task has new evidence or a reason.
+- If a worker process dies, its job is picked up again. The old process can't save a late result.
+- If something changes during an analysis, the outdated result is dropped and the visit is analysed again.
+- Failed calls and failed transcriptions are shown as failures, **never as missing evidence**.
 
 ## Run it
 
@@ -12,27 +36,41 @@ Needs Node 24+ and pnpm 9.
 
 ```bash
 pnpm install
-cp .env.example .env      # add GEMINI_API_KEY
-pnpm start                # builds the web app, then serves http://localhost:8787
+cp .env.example .env      # add GEMINI_API_KEY; GRADIUM_API_KEY is needed for voice notes
+pnpm start                # http://localhost:8787
 ```
 
-The Reonic dataset is not part of this repository. Unpack it and point `REONIC_DATA_DIR` at it to get the three demo
-visits and the default checklist. Without it, choose **New visit** and upload photos, a transcript and a checklist
-(for example `fixtures/checklists/conditional.json`).
+The first start creates a login in `.data/first-login.txt`. The database is Postgres embedded in the app, so there is
+nothing else to install. Set `DATABASE_URL` to use a Postgres server.
 
-Gradium, ClickHouse and Tavily are optional. Without a key, their features are switched off and the rest still works.
+The Reonic dataset is not part of this repository. Unpack it and point `REONIC_DATA_DIR` at it to get demo visits and
+the default checklist. Without it, upload a checklist when planning a visit, for example
+`fixtures/checklists/conditional.json`.
+
+ClickHouse and Tavily are optional. Without a key, their features are switched off.
+
+**Field app:** needs Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+```bash
+cd apps/ios && xcodegen generate && open SiteVisit.xcodeproj
+```
+
+Choose your team under Signing, then run it. Under **Team** in the planner workspace, choose **Connect a phone** and scan
+the QR code. The app shows the server's address before it connects. A real iPhone needs an HTTPS address (see below).
+The simulator can use `http://localhost:8787`, where photos come from the library.
+
+**Google Cloud:** `PROJECT=… ADMIN_EMAIL=… ./deploy/gcp.sh` sets up Cloud Run, Cloud SQL, Cloud Storage and Secret
+Manager in Frankfurt. It asks first, because the resources cost money. `SEED_DEMO=1` adds the demo visits. The script
+puts the Reonic dataset into the private container image if it is in `docs/`. *The script hasn't been run yet.*
 
 | Command | What it does |
 | --- | --- |
-| `pnpm start` | Build and run the app |
+| `pnpm start` | Build the web app and run everything |
 | `pnpm run api` + `pnpm dev` | Server and web app with hot reload |
-| `pnpm visit v1` | Run one demo visit in the terminal (`--checklist <file>` for another checklist) |
+| `pnpm test`, `pnpm typecheck` | Tests and types (iOS tests run in Xcode) |
 | `pnpm eval` | Score the pipeline against the test visits |
-| `pnpm test`, `pnpm typecheck` | Unit tests and types |
+| `pnpm visit v1` | Run one test visit in the terminal (`--checklist <file>` for another checklist) |
 | `pnpm models` | List the Gemini models your key can use |
-
-The app listens on this machine only. To use it on a phone, set `APP_PASSWORD` (user name `planner`) and put an HTTPS
-tunnel in front. Without a password, requests from other hosts or through a proxy are refused.
 
 ## How it works
 
@@ -60,7 +98,7 @@ tunnel in front. Without a password, requests from other hosts or through a prox
 | Planner's answer | Locked. Evidence added later that disagrees raises an alert |
 
 Signatures and display-only items are never sent to the model as questions. Results are cached by content, so repeated
-runs make no model calls. Adding a photo analyses that photo and then runs reconciliation again (about 30 seconds).
+runs make no model calls. A new photo took about 11 seconds to check in our tests. Reconciling a visit took about 30 seconds.
 
 ## Testing
 
@@ -89,27 +127,43 @@ re-reading the slot instructions. Not every checklist item has an expected answe
 - A photo that can't answer a question can occasionally cause a false conflict.
 - Photos in a test visit come from different houses, which can cause extra contradiction flags.
 
+- The photo shown for a slot can also show a risk. The workspace shows a high risk next to that photo, but the slot
+  still counts as filled.
+- In the simulator, the field app was tested for pairing and for loading and opening visits. Taking, uploading and
+  checking photos, recording and background uploads still have to be tested from the app on a real iPhone. The
+  server's side of photo uploads and checks was tested through its API.
+- Login and pairing limits are kept in memory, so the cloud setup runs a single instance.
+- The phone checks for news while the app is open. There are no push notifications yet.
+
 ## Privacy and security
 
-- Visits stay in a local SQLite database and upload folder (`.data/`, not in git). Photos and transcripts are sent to
-  Gemini for analysis. Voice recordings, and the text of the spoken photo check, are sent to Gradium (EU endpoint by default).
-- The browser re-encodes photos added in the app, which removes EXIF data such as the GPS position.
-- ClickHouse receives statuses, rules, timings, token counts and item ids, never answers, quotes or photos.
-- Tavily receives only fixed, generic search terms, never visit data.
-- The spoken check before leaving names missing photos only, never hazards or costs, because the customer may be listening.
-- API keys stay on the server. Uploads are checked by content and size and stored under random names. Changes need a
-  custom request header (CSRF protection), and the app sets a strict Content Security Policy.
+- Planners sign in with a password (scrypt) and an HttpOnly, SameSite=Strict session cookie. Changes also need a custom
+  header (CSRF protection). Login and pairing attempts are limited.
+- Phones connect with a code that works once, for 10 minutes. The server stores only hashes of codes and tokens. A lost
+  phone can be disconnected. The token stays in that phone's Keychain, and the app only accepts HTTPS (except
+  `localhost` in the simulator).
+- Every request is limited to the user's company. Field workers only see visits assigned to them.
+- Files on the phone are encrypted until its first unlock after a restart and are excluded from backups. A phone that
+  still has unsent files can't be connected to another server.
+- The apps re-encode photos before upload, which removes EXIF data such as the GPS position. Uploads are checked by
+  content, size and SHA-256, and stored under generated names.
+- Photos and transcripts are sent to Gemini for analysis. Voice recordings, and the text of the spoken check, go to
+  Gradium (EU endpoint by default).
+- ClickHouse receives statuses, rules, timings, token counts and technical ids, never answers, quotes or photos. Tavily
+  receives only fixed, generic search terms.
+- The spoken check names open photos and questions, never risks or costs, because the customer may be listening.
+- API keys stay on the server (Secret Manager in the cloud). A strict Content Security Policy is set.
 
 ## Partner technology
 
 | Partner | Used for | Status |
 | --- | --- | --- |
 | **Google DeepMind** | Gemini 4 Hydrogen for all three stages; Gemini image model for two test photos | Live |
-| **Gradium** | Voice notes become evidence (speech-to-text); spoken photo check (text-to-speech) | Live |
-| **ClickHouse** | Traces, answer revisions and evaluation history, shown under "Test results" | Live |
+| **Gradium** | Voice notes become evidence (speech-to-text); the check before leaving is read aloud (text-to-speech) | Live |
+| **ClickHouse** | Traces, answer revisions and evaluation history, shown under "Quality" | Live |
 | **Tavily** | Looks up public rules for flags such as asbestos or old meter cabinets | Live |
 
-Also used: TypeScript, Hono, Zod, Node's built-in SQLite, React, Vite and Tailwind CSS.
+Also used: TypeScript, Hono, Zod, PostgreSQL/PGlite, React, Vite, Tailwind CSS, Lucide, Swift and SwiftUI. Google Cloud
+is prepared, but not deployed yet.
 
-`packages/core` holds the pipeline, `apps/server` the API, `apps/web` the workbench and `apps/cli` the command-line tools.
 `packages/core/src/reonic/checklist.types.ts` is Reonic's checklist format, provided for this hackathon.

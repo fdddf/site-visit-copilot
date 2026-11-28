@@ -1,25 +1,35 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { AlertTriangle, Check, CircleDashed, CircleHelp, GitCompareArrows, LockKeyhole, X, type LucideIcon } from "lucide-react";
 import type { Evidence, Flag, ItemStatus, Segment } from "@svc/core";
-import { api } from "./api.ts";
+import type { Status } from "./api.ts";
 
-const STATUS: Record<ItemStatus, { label: string; style: string }> = {
-  conflict: { label: "Conflict", style: "bg-orange-100 text-orange-900" },
-  needs_human: { label: "Check", style: "bg-amber-100 text-amber-900" },
-  stage_error: { label: "Failed", style: "bg-red-100 text-red-900" },
-  missing: { label: "Missing", style: "bg-slate-200 text-slate-800" },
-  filled: { label: "Filled", style: "bg-emerald-100 text-emerald-900" },
-  not_applicable: { label: "Hidden", style: "bg-slate-100 text-slate-600" },
+export const VISIT_STATUS: Record<Status, string> = {
+  scheduled: "Planned", in_progress: "On site", submitted: "Checking", in_review: "Ready to review", needs_field: "Back on site", approved: "Approved",
 };
-const LEVEL: Record<Flag["level"], { label: string; style: string }> = {
-  high: { label: "High", style: "bg-red-700 text-white" },
-  medium: { label: "Medium", style: "bg-amber-100 text-amber-900" },
-  low: { label: "Low", style: "bg-slate-200 text-slate-800" },
+
+type Look = { label: string; icon: LucideIcon; style: string };
+const STATUS: Record<ItemStatus, Look> = {
+  conflict: { label: "Conflict", icon: GitCompareArrows, style: "text-warn" },
+  needs_human: { label: "Check", icon: CircleHelp, style: "text-warn" },
+  stage_error: { label: "Failed", icon: AlertTriangle, style: "text-risk" },
+  missing: { label: "Missing", icon: CircleDashed, style: "text-muted" },
+  filled: { label: "Filled", icon: Check, style: "text-brand" },
+  not_applicable: { label: "Hidden", icon: X, style: "text-muted" },
 };
-const Chip = ({ label, style }: { label: string; style: string }) => (
-  <span className={`inline-block min-w-18 shrink-0 rounded px-2 py-0.5 text-center text-xs font-semibold ${style}`}>{label}</span>
-);
-export const StatusChip = ({ status }: { status: ItemStatus }) => <Chip {...STATUS[status]} />;
-export const LevelChip = ({ level }: { level: Flag["level"] }) => <Chip {...LEVEL[level]} />;
+export function StatusMark({ status, locked = false, showLabel = false }: { status: ItemStatus; locked?: boolean; showLabel?: boolean }) {
+  const look = locked ? { label: "Set by you", icon: LockKeyhole, style: "text-brand" } : STATUS[status];
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1.5 text-sm font-medium ${look.style}`}>
+      <look.icon size={18} aria-hidden />
+      <span className={showLabel ? "" : "sr-only"}>{look.label}</span>
+    </span>
+  );
+}
+export const LEVEL: Record<Flag["level"], { label: string; style: string }> = {
+  high: { label: "High risk", style: "border-risk text-risk" },
+  medium: { label: "Medium", style: "border-warn text-warn" },
+  low: { label: "Low", style: "border-line text-muted" },
+};
 
 /** Why an item has its status, in words a planner understands. */
 export const RULES: Record<string, string> = {
@@ -41,41 +51,29 @@ export const RULES: Record<string, string> = {
   verifier_rejected: "The double-check found that the evidence doesn't answer this exact question.",
   not_verified: "This answer could not be double-checked.",
   hidden_by_condition: "Hidden by a condition in the checklist.",
-  human_lock: "Set by you. New analyses won't change it.",
+  human_lock: "You set this answer. New analyses won't change it.",
 };
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const sourceOf = (segmentId: string) => segmentId.slice(0, segmentId.lastIndexOf("_"));
 
-export function PhotoThumb({ visitId, photoId, onOpen }: { visitId: string; photoId: string; onOpen: (photoId: string) => void }) {
-  return (
-    <button type="button" onClick={() => onOpen(photoId)} className="group text-left" aria-label={`Enlarge ${photoId}`}>
-      <img
-        src={api.photoUrl(visitId, photoId)} alt="" loading="lazy"
-        className="h-24 w-32 rounded-md border border-line object-cover group-hover:border-brand"
-      />
-      <span className="mt-0.5 block text-xs text-muted">{photoId}</span>
-    </button>
-  );
-}
-
-function Quote({ evidence, segments }: { evidence: Extract<Evidence, { type: "transcript" }>; segments: Segment[] }) {
+export function Quote({ evidence, segments }: { evidence: Extract<Evidence, { type: "transcript" }>; segments: Segment[] }) {
   const cited = new Set(evidence.segmentIds);
   const hits = segments.filter((s) => cited.has(s.segmentId));
   const context = segments.filter((s) => hits.some((h) => sourceOf(h.segmentId) === sourceOf(s.segmentId) && Math.abs(h.index - s.index) <= 1));
   return (
-    <details className="rounded-md border border-line bg-white px-3 py-2 text-sm">
+    <details className="text-sm">
       <summary>
         “{evidence.quote}”{" "}
-        <span className="text-xs text-muted">
-          {evidence.speakerRole?.replace("_", " ") ?? "speaker unknown"}
+        <span className="text-muted">
+          {evidence.speakerRole?.replace("_", " ") ?? "unknown speaker"}
           {evidence.timeSeconds !== undefined && `, ${clock(evidence.timeSeconds)}`}
         </span>
       </summary>
-      <ol className="mt-2 space-y-1 border-t border-line pt-2">
+      <ol className="mt-2 space-y-1 rounded-lg bg-canvas p-3">
         {context.map((s) => (
-          <li key={s.segmentId} className={cited.has(s.segmentId) ? "rounded bg-brand-soft px-1" : "px-1 text-muted"}>
-            <span className="text-xs tabular-nums">{clock(s.timeSeconds)} {s.speaker}:</span> {s.text}
+          <li key={s.segmentId} className={cited.has(s.segmentId) ? "font-medium" : "text-muted"}>
+            <span className="tabular-nums">{clock(s.timeSeconds)}</span> {s.speaker}: {s.text}
           </li>
         ))}
       </ol>
@@ -83,34 +81,50 @@ function Quote({ evidence, segments }: { evidence: Extract<Evidence, { type: "tr
   );
 }
 
-export function EvidenceList(props: { visitId: string; evidence: Evidence[]; segments: Segment[]; onOpenPhoto: (photoId: string) => void }) {
-  const photos = [...new Set(props.evidence.flatMap((e) => (e.type === "photo" ? [e.photoId] : [])))];
-  const quotes = props.evidence.flatMap((e) => (e.type === "transcript" ? [e] : []));
-  return (
-    <div className="space-y-2">
-      {photos.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {photos.map((id) => <PhotoThumb key={id} visitId={props.visitId} photoId={id} onOpen={props.onOpenPhoto} />)}
-        </div>
-      )}
-      {quotes.map((q) => <Quote key={q.claimId} evidence={q} segments={props.segments} />)}
-    </div>
-  );
-}
-
 /** Native dialog: focus trap, Escape and backdrop come for free. */
-export function Modal({ label, onClose, className = "", children }: { label: string; onClose: () => void; className?: string; children: ReactNode }) {
+export function Modal({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
   return (
-    <dialog
-      ref={ref} aria-label={label} onClose={onClose} onClick={(e) => e.target === ref.current && ref.current?.close()}
-      className={`max-h-[92dvh] max-w-[94vw] overflow-auto rounded-lg bg-white ${className}`}
-    >
-      {children}
+    <dialog ref={ref} aria-label={title} onClose={onClose} className={`max-h-[94dvh] w-full overflow-auto rounded-2xl bg-white ${wide ? "max-w-6xl" : "max-w-xl"}`}>
+      <header className="sticky top-0 z-10 flex items-center justify-between gap-4 bg-white px-6 pt-5 pb-3">
+        <h2 className="text-lg font-semibold">{title}</h2>
+        <button type="button" onClick={() => ref.current?.close()} aria-label="Close" className="rounded-lg p-2 hover:bg-canvas"><X size={20} aria-hidden /></button>
+      </header>
+      <div className="px-6 pb-6">{children}</div>
     </dialog>
   );
 }
+
+/** A form that shows its own progress and error. */
+export function ActionForm({ onSubmit, submit, children, className = "space-y-4" }: {
+  onSubmit: (form: FormData) => Promise<void>; submit: string; children: ReactNode; className?: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function handle(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      await onSubmit(form);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+    setBusy(false);
+  }
+  return (
+    <form onSubmit={(e) => void handle(e)} className={className}>
+      {children}
+      {error && <p role="alert" className="text-sm text-risk">{error}</p>}
+      <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Please wait…" : submit}</button>
+    </form>
+  );
+}
+export const Labelled = ({ label, children }: { label: string; children: ReactNode }) => (
+  <label className="block space-y-1.5 text-sm font-medium"><span className="block">{label}</span>{children}</label>
+);
