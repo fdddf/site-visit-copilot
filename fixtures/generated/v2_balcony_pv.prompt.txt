@@ -1,0 +1,5 @@
+model: gemini-3-pro-image
+
+Photorealistic smartphone photo taken by a solar installer during a home site visit in Germany. Natural light, slightly imperfect framing, no text overlays, no watermark.
+
+View from inside a top-floor balcony of a German single-family house: a plug-in balcony solar kit, two 400 W solar modules clamped to the outside of a wooden balcony railing, a small micro-inverter fixed to the railing post, its cable running to an outdoor socket on the wall. Overcast day.

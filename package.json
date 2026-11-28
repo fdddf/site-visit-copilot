@@ -5,6 +5,7 @@
   "scripts": {
     "stage1": "pnpm --filter @svc/cli stage1",
     "stage2": "pnpm --filter @svc/cli stage2",
+    "genimage": "pnpm --filter @svc/cli genimage",
     "models": "pnpm --filter @svc/cli models",
     "typecheck": "tsc -b packages/core apps/cli"
   },

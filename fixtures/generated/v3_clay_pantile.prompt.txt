@@ -1,0 +1,5 @@
+model: gemini-3-pro-image
+
+Photorealistic smartphone photo taken by a solar installer during a home site visit in Germany. Natural light, slightly imperfect framing, no text overlays, no watermark.
+
+Close-up of a roof tile on a recently renewed pitched roof (35 degrees), taken from a roof window: new red-orange clay pantiles (single S-shaped Hohlpfanne / pantile, not Frankfurt pan, not beaver tail), clean, no moss, one tile edge clearly visible to identify its profile.

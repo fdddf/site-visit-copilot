@@ -1,0 +1,72 @@
+{
+  "id": "v1",
+  "title": "Becker — 1959 detached house, gas → heat pump + PV + battery",
+  "checklist": "reonic:checklist.example.en.json",
+  "transcript": "reonic:transcript-1.json",
+  "photos": [
+    "reonic:Hackathon Images/Gemini_Generated_Image_hsizg1hsizg1hsiz.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_dojgfxdojgfxdojg.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_z587n9z587n9z587.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_ud0zlwud0zlwud0z.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_g965f0g965f0g965.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_fyapcnfyapcnfyap.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_lzqddulzqddulzqd.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_3pcwxa3pcwxa3pcw.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_ts3bdcts3bdcts3b.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_djus69djus69djus.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_5cq8xi5cq8xi5cq8.jpeg",
+    "reonic:Hackathon Images/Gemini_Generated_Image_pg4729pg4729pg47.jpeg"
+  ],
+  "planted": [
+    "Old meter cabinet: wooden board + screw-in fuses (photo) and consultant says it must be replaced (t1_seg_156).",
+    "Tile type: homeowner says beaver tail, consultant corrects to Frankfurt pan, close-up photo shows Frankfurt pan.",
+    "Meters: homeowner says one active meter, then corrects to two (attic) → merging needed.",
+    "Hot water: tank for main floors AND instantaneous heater in the attic → both checkboxes.",
+    "Meter 1.8.0 photo has glare (retake mentioned in t1) → slot needs a retake, not a silent fill.",
+    "Blurry roof photo with a finger → excluded from slots, quality flag.",
+    "Consultant photographs the boiler nameplate (t1_seg_110) but no nameplate photo exists → missing, with the photo intent as context.",
+    "Service connection box is closed → main fuse rating unknown.",
+    "Competing offer: homeowner is collecting more offers, has none yet; brother's offer is not theirs → must not answer Yes."
+  ],
+  "expected": {
+    "items": {
+      "9e6950c6-70b7-4121-acb7-f4a348826585": { "status": ["filled", "conflict"], "options": ["In 4-6 months"], "note": "ASAP at seg 12, corrected to 4-6 months at seg 294" },
+      "6c27d96c-a094-4a04-a792-66b929c22029": { "status": ["filled"], "options": ["10-15 kWp"] },
+      "b5e75f13-f2fc-4213-8877-e749616d3f8e": { "status": ["filled"], "options": ["Yes"] },
+      "b9ff8b42-c19f-4c29-977e-0a5eaaf41984": { "status": ["missing", "needs_human"], "note": "no offer received yet" },
+      "e38f2040-5ad2-462f-8bc6-6a44b1dc9762": { "status": ["missing"], "note": "heritage never discussed" },
+      "f2e029d6-2700-460b-b79b-1c1789c52e39": { "status": ["filled", "needs_human"], "options": ["Owner and primary residence"] },
+      "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13": { "status": ["filled"], "options": ["Yes"] },
+      "faf31360-166e-49e0-b2e1-0448c2138fc5": { "status": ["filled"], "contains": ["28"] },
+      "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b": { "status": ["filled", "conflict"], "options": ["Frankfurt pan tile"] },
+      "9e18fc3f-02f8-4064-bc94-9179ee9393de": { "status": ["filled"], "options": ["Yes"] },
+      "b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a": { "status": ["filled"], "options": ["Hot water storage tank", "Instantaneous water heater"], "exact": true },
+      "1de0a7b5-efbc-484b-8b99-b7894753754a": { "status": ["filled"], "options": ["No"] },
+      "4de79312-09c1-4786-af04-56ff91d32a12": { "status": ["filled"], "contains": ["72"] },
+      "a2aa5384-bca5-49f5-8528-3055955fa440": { "status": ["filled"], "options": ["10-20 m"] },
+      "5b22bc4f-0c46-4db2-acca-80a4c1ad48a5": { "status": ["filled"], "options": ["Module 1"] },
+      "493519fa-c6eb-463f-bc3b-1585317f8716": { "status": ["filled"], "options": ["Module 1"] },
+      "0c08e347-ba0f-481b-875a-622e45450818": { "status": ["filled"], "options": ["No"] },
+      "95a7efc3-2acd-4307-a42a-d973f618f6bc": { "status": ["filled"], "options": ["Single-family house"] },
+      "bbb6898c-dffd-44d9-8e06-a42e5643d9de": { "status": ["filled", "conflict"], "options": ["Yes"] },
+      "02312763-1094-45f4-89a8-7df62a843f2e": { "status": ["filled"], "contains": ["1ESY1161204937"] },
+      "04111cdb-40ae-4417-a193-33ded8e28e7d": { "status": ["filled"], "contains": ["1966"] }
+    },
+    "slots": {
+      "fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5": { "status": ["filled"], "must": ["Gemini_Generated_Image_hsizg1hsizg1hsiz.jpeg"] },
+      "a21f5534-2048-4635-9a47-4786677b58da": { "status": ["filled"], "must": ["Gemini_Generated_Image_ud0zlwud0zlwud0z.jpeg"] },
+      "842e9534-7f80-452a-b4af-4f8159b44e9a": { "status": ["filled"], "must": ["Gemini_Generated_Image_g965f0g965f0g965.jpeg"], "mustNot": ["Gemini_Generated_Image_fyapcnfyapcnfyap.jpeg"] },
+      "a154952f-5a94-4b6b-b528-904b8e5683f7": { "status": ["filled"], "must": ["Gemini_Generated_Image_lzqddulzqddulzqd.jpeg"] },
+      "02baa8c8-cfca-40e3-a872-f7e2c1b1221e": { "status": ["missing"] },
+      "30ec4aa4-f3d4-4958-adc6-c342358069c9": { "status": ["filled"], "must": ["Gemini_Generated_Image_3pcwxa3pcwxa3pcw.jpeg"] },
+      "7f133743-6191-4ac3-8edb-3cdb1310937b": { "status": ["filled"], "must": ["Gemini_Generated_Image_ts3bdcts3bdcts3b.jpeg"] },
+      "401c890e-5d90-461d-98ee-d9b7073abbb9": { "status": ["filled"], "must": ["Gemini_Generated_Image_djus69djus69djus.jpeg"] },
+      "1d850399-40ad-4972-ac1e-cdada9ff973c": { "status": ["filled"], "must": ["Gemini_Generated_Image_5cq8xi5cq8xi5cq8.jpeg"] },
+      "806a352f-7026-44bc-9101-d8dc8f9bd449": { "status": ["filled"], "must": ["Gemini_Generated_Image_pg4729pg4729pg47.jpeg"], "mustNot": ["Gemini_Generated_Image_fyapcnfyapcnfyap.jpeg"] },
+      "d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0": { "status": ["filled"], "must": ["Gemini_Generated_Image_z587n9z587n9z587.jpeg"] },
+      "99f5a523-c637-4204-a0f9-2b7cf5a1cb3f": { "status": ["needs_human", "missing"], "mustNot": ["Gemini_Generated_Image_dojgfxdojgfxdojg.jpeg"] }
+    },
+    "flags": ["old_meter_cabinet", "screw_in_fuses", "main_fuse_hidden"],
+    "mustNotFlag": ["asbestos_suspected"]
+  }
+}
