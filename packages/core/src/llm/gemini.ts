@@ -10,12 +10,6 @@ export function gemini(): GoogleGenAI {
   return client;
 }
 
-export function requireModel(envVar: string): string {
-  const m = process.env[envVar];
-  if (!m) throw new Error(`${envVar} is not set. Run \`pnpm models\` to list available model ids.`);
-  return m;
-}
-
 export type JsonCallResult = { json: unknown; inputTokens?: number; outputTokens?: number; latencyMs: number };
 
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);

@@ -6,13 +6,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import {
-  answerItems, clickhouseInsert, imageSlots, loadVisit, runVisit, spanRows, STAGE1_PROMPT_VERSION, STAGE2_PROMPT_VERSION, STAGE3_PROMPT_VERSION,
+  answerItems, clickhouseInsert, imageSlots, loadVisit, runVisit, spanRows, stageModelsFromEnv, STAGE1_PROMPT_VERSION, STAGE2_PROMPT_VERSION, STAGE3_PROMPT_VERSION,
 } from "@svc/core";
-import { CONCURRENCY, DIRS, flag, opt, stageModels } from "./env.js";
+import { CONCURRENCY, DIRS, flag, opt } from "./env.js";
 
 type Check = { visit: string; kind: "item" | "slot" | "flag" | "no_flag"; name: string; pass: boolean; wrongFill: boolean; detail: string; confidence?: number };
 const checks: Check[] = [];
-const models = stageModels();
+const models = stageModelsFromEnv();
 let stageErrors = 0;
 const runId = randomUUID();
 const prompts = [STAGE1_PROMPT_VERSION, STAGE2_PROMPT_VERSION, STAGE3_PROMPT_VERSION].join(" ");

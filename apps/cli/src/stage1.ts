@@ -5,7 +5,7 @@
  */
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assignPhotoIds, imageSlots, loadChecklist, requireModel, runStage1, stage1Prompt, type Stage1Result } from "@svc/core";
+import { assignPhotoIds, imageSlots, loadChecklist, runStage1, stage1Prompt, stageModelsFromEnv, type Stage1Result } from "@svc/core";
 import { DATA_DIR, flag, opt } from "./env.js";
 
 const imagesDir = opt("images") ?? join(DATA_DIR, "Hackathon Images");
@@ -25,9 +25,8 @@ if (flag("dry-run")) {
   process.exit(0);
 }
 
-const model = requireModel("STAGE1_MODEL");
-const concurrency = Number(process.env.STAGE1_CONCURRENCY ?? 8);
-const thinkingLevel = process.env.STAGE1_THINKING || undefined;
+const { model, thinkingLevel } = stageModelsFromEnv().stage1;
+const concurrency = Number(process.env.STAGE1_CONCURRENCY || 8);
 console.log(`model:     ${model}  thinking=${thinkingLevel ?? "default"}  (concurrency ${concurrency})\n`);
 
 const t0 = performance.now();

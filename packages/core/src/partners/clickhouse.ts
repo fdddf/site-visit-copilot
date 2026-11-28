@@ -91,11 +91,12 @@ export function revisionRows(visitId: string, runId: string, before: ItemResult[
 export async function labReport() {
   const [stages, rules, evals] = await Promise.all([
     clickhouseQuery<{ stage: string; calls: number; cached: number; errors: number; p50_ms: number; p95_ms: number; input_tokens: number; output_tokens: number }>(
-      `SELECT stage, count() AS calls, countIf(cached) AS cached, countIf(NOT ok) AS errors,
-        round(ifNotFinite(quantileIf(0.5)(latency_ms, ok AND NOT cached), 0)) AS p50_ms,
-        round(ifNotFinite(quantileIf(0.95)(latency_ms, ok AND NOT cached), 0)) AS p95_ms,
+      // Columns need the table prefix: ClickHouse would otherwise read "cached" as the alias defined here.
+      `SELECT s.stage AS stage, count() AS calls, countIf(s.cached) AS cached, countIf(NOT s.ok) AS errors,
+        round(ifNotFinite(quantileIf(0.5)(s.latency_ms, s.ok AND NOT s.cached), 0)) AS p50_ms,
+        round(ifNotFinite(quantileIf(0.95)(s.latency_ms, s.ok AND NOT s.cached), 0)) AS p95_ms,
         sum(s.input_tokens) AS input_tokens, sum(s.output_tokens) AS output_tokens
-       FROM agent_spans AS s GROUP BY stage ORDER BY stage`,
+       FROM agent_spans AS s GROUP BY s.stage ORDER BY stage`,
     ),
     clickhouseQuery<{ rule: string; actor: string; n: number }>(
       `SELECT rule, actor, count() AS n FROM checklist_item_revisions GROUP BY rule, actor ORDER BY n DESC LIMIT 20`,

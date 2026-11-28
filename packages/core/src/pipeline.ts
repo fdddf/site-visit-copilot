@@ -8,6 +8,13 @@ import { runStage3, type HumanLocks, type Stage3Result } from "./stage3/run.js";
 
 export type StageModels = Record<"stage1" | "stage2" | "stage3", { model: string; thinkingLevel?: string }>;
 
+/** The tested defaults. Stage 2 and 3 follow Stage 1 unless they are set separately. */
+export function stageModelsFromEnv(env: NodeJS.ProcessEnv = process.env): StageModels {
+  const stage1 = { model: env.STAGE1_MODEL || "gemini-4-hydrogen", thinkingLevel: env.STAGE1_THINKING || "LOW" };
+  const stage = (n: 2 | 3) => ({ model: env[`STAGE${n}_MODEL`] || stage1.model, thinkingLevel: env[`STAGE${n}_THINKING`] || stage1.thinkingLevel });
+  return { stage1, stage2: stage(2), stage3: stage(3) };
+}
+
 /** A meeting transcript or a voice note. `sourceId` prefixes its segment and claim ids, so it must be unique per visit. */
 export type ConversationSource = { sourceId: string; name: string; transcript: Transcript };
 

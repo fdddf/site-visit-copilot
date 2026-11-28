@@ -12,7 +12,7 @@ Needs Node 24+ and pnpm 9.
 
 ```bash
 pnpm install
-cp .env.example .env      # add GEMINI_API_KEY; set STAGE1_MODEL=gemini-4-hydrogen and STAGE1_THINKING=LOW
+cp .env.example .env      # add GEMINI_API_KEY
 pnpm start                # builds the web app, then serves http://localhost:8787
 ```
 
@@ -105,9 +105,9 @@ re-reading the slot instructions. Not every checklist item has an expected answe
 | Partner | Used for | Status |
 | --- | --- | --- |
 | **Google DeepMind** | Gemini 4 Hydrogen for all three stages; Gemini image model for two test photos | Live |
-| **Gradium** | Voice notes become evidence (speech-to-text); spoken photo check (text-to-speech) | Built, not yet run against the live API |
-| **ClickHouse** | Traces, answer revisions and evaluation history, shown under "Test results" | Built, not yet run against a live database |
-| **Tavily** | Looks up public rules for flags such as asbestos or old meter cabinets | Built, not yet run against the live API |
+| **Gradium** | Voice notes become evidence (speech-to-text); spoken photo check (text-to-speech) | Live |
+| **ClickHouse** | Traces, answer revisions and evaluation history, shown under "Test results" | Live |
+| **Tavily** | Looks up public rules for flags such as asbestos or old meter cabinets | Live |
 
 Also used: TypeScript, Hono, Zod, Node's built-in SQLite, React, Vite and Tailwind CSS.
 

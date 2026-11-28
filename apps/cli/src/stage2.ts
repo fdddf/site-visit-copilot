@@ -5,15 +5,14 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { answerItems, loadChecklist, loadTranscript, requireModel, runStage2 } from "@svc/core";
+import { answerItems, loadChecklist, loadTranscript, runStage2, stageModelsFromEnv } from "@svc/core";
 import { DATA_DIR, flag, opt } from "./env.js";
 
 const checklistPath = opt("checklist") ?? join(DATA_DIR, "checklist.example.en.json");
 const files = (opt("transcripts") ?? [1, 2, 3].map((n) => join(DATA_DIR, `transcript-${n}.json`)).join(",")).split(",");
 
 const items = answerItems(await loadChecklist(checklistPath));
-const model = process.env.STAGE2_MODEL || requireModel("STAGE1_MODEL");
-const thinkingLevel = process.env.STAGE2_THINKING || process.env.STAGE1_THINKING || undefined;
+const { model, thinkingLevel } = stageModelsFromEnv().stage2;
 console.log(`checklist: ${items.length} answer items · model ${model} thinking=${thinkingLevel ?? "default"}\n`);
 
 const results = await Promise.all(

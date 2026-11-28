@@ -15,6 +15,9 @@ function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   );
 }
 
+/** No time means every call came from the cache, not that the model took 0 ms. */
+const ms = (n: number) => (n > 0 ? `${(n / 1000).toFixed(1)} s` : "—");
+
 const KINDS: Record<string, string> = { item: "Answers", slot: "Photo slots", flag: "Expected flags raised", no_flag: "False alarms avoided" };
 
 export function Lab() {
@@ -62,7 +65,7 @@ export function Lab() {
           <>
             <Table
               head={["Stage", "Calls", "From cache", "Errors", "Median", "p95", "Tokens in", "Tokens out"]}
-              rows={ch.stages.map((s) => [s.stage, s.calls, s.cached, s.errors, `${s.p50_ms} ms`, `${s.p95_ms} ms`, s.input_tokens, s.output_tokens])}
+              rows={ch.stages.map((s) => [s.stage, s.calls, s.cached, s.errors, ms(s.p50_ms), ms(s.p95_ms), s.input_tokens, s.output_tokens])}
             />
             <h3 className="pt-2 font-semibold">What decided each answer</h3>
             <Table head={["Reason", "By", "Revisions"]} rows={ch.rules.map((r) => [RULES[r.rule] ?? r.rule, r.actor === "human" ? "Planner" : "AI", r.n])} />

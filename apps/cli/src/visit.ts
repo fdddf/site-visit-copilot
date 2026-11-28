@@ -4,13 +4,13 @@
  * Writes out/visit-<id>.json.
  */
 import { mkdir, writeFile } from "node:fs/promises";
-import { answerItems, imageSlots, loadVisit, runVisit } from "@svc/core";
-import { CONCURRENCY, DIRS, flag, opt, stageModels } from "./env.js";
+import { answerItems, imageSlots, loadVisit, runVisit, stageModelsFromEnv } from "@svc/core";
+import { CONCURRENCY, DIRS, flag, opt } from "./env.js";
 
 const id = process.argv[2];
 if (!id || id.startsWith("--")) throw new Error("usage: pnpm visit <id>");
 const visit = await loadVisit(id, DIRS);
-const r = await runVisit(visit, DIRS, { models: stageModels(), concurrency: CONCURRENCY, checklistPath: opt("checklist"), useCache: !flag("no-cache") });
+const r = await runVisit(visit, DIRS, { models: stageModelsFromEnv(), concurrency: CONCURRENCY, checklistPath: opt("checklist"), useCache: !flag("no-cache") });
 await mkdir("out", { recursive: true });
 await writeFile(`out/visit-${id}.json`, JSON.stringify({ visit: { id, title: visit.title }, ...r }, null, 2));
 

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { serve } from "@hono/node-server";
-import { loadChecklist, loadVisit, visitInputs, type StageModels } from "@svc/core";
+import { loadChecklist, loadVisit, stageModelsFromEnv, visitInputs } from "@svc/core";
 
 process.chdir(resolve(import.meta.dirname, "../../.."));
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -14,14 +14,6 @@ type Visit = import("./store.js").Visit;
 
 const env = process.env;
 const dirs = { dataDir: env.REONIC_DATA_DIR || "docs/data_reonic_big_hack", fixturesDir: "fixtures" };
-
-function models(): StageModels {
-  const model = env.STAGE1_MODEL;
-  if (!model) throw new Error("STAGE1_MODEL is not set. Run `pnpm models` to list available model ids.");
-  const thinkingLevel = env.STAGE1_THINKING || undefined;
-  const stage = (n: 2 | 3) => ({ model: env[`STAGE${n}_MODEL`] || model, thinkingLevel: env[`STAGE${n}_THINKING`] || thinkingLevel });
-  return { stage1: { model, thinkingLevel }, stage2: stage(2), stage3: stage(3) };
-}
 
 async function fromFixture(fixtureId: string): Promise<Visit> {
   const fixture = await loadVisit(fixtureId, dirs);
@@ -46,7 +38,7 @@ for (const file of (await readdir("fixtures/visits")).filter((f) => f.endsWith("
 
 const app = createApp({
   store,
-  runner: new Runner(store, { models, concurrency: Number(env.STAGE1_CONCURRENCY || 8) }),
+  runner: new Runner(store, { models: () => stageModelsFromEnv(), concurrency: Number(env.STAGE1_CONCURRENCY || 8) }),
   uploadDir: ".data/uploads",
   defaultChecklist: () => loadChecklist(join(dirs.dataDir, "checklist.example.en.json")),
   resetFixture: fromFixture,
