@@ -24,8 +24,8 @@ the one speaking there. Otherwise the planner sees "proposed, not confirmed by t
 
 | Part | What it does |
 | --- | --- |
-| **Field app** (`apps/ios`, SwiftUI) | Today's visits, a guided photo list, instant blur and exposure hints, spoken instructions for each photo, AI feedback on each photo (also spoken), voice notes, documents, tasks from the office, and a check before leaving. It can record the conversation while photos are taken, after everyone has agreed. Photos and recordings are saved first and uploaded in the background. Finishing a visit works offline too. |
-| **Planner workspace** (`apps/web`, React) | A board of all visits, review in checklist order with large photos and original quotes, risks first, one-click conflict decisions, one place to add any material, approval, export, team, phones and connections. Click a quote to hear it or open its document. Updates live. |
+| **Field app** (`apps/ios`, SwiftUI) | Today's visits, a guided photo list, instant blur and exposure hints, spoken instructions for each photo, AI feedback on each photo (also spoken), voice notes, documents, tasks from the office, and a check before leaving. It can record the conversation while photos are taken, after everyone has agreed, with **live text and a live translation**. Wrong photos can be undone or deleted, and recordings can be played with their text. Photos and recordings are saved first and uploaded in the background. Finishing a visit works offline too. |
+| **Planner workspace** (`apps/web`, React) | A board of all visits, review in checklist order with large photos and original quotes, risks first, one-click conflict decisions, one place to add any material, approval, export, team, phones and connections. Recordings play next to their transcript with each speaker's role: click a sentence to hear it. Click a quote to hear it or open its document. Updates live. |
 | **Customer page** (`/customer`) | A customer can add missing photos or answers on their own phone, without an account: a link, plus a code sent by text message. They only see the points they were asked about. |
 | **Connections** | REST API, signed webhooks and an MCP server for AI assistants. |
 | **Server** (`apps/server`, Hono + Postgres) | Companies, roles and phone pairing, a visit workflow with an audit trail, repeat-safe checksummed uploads, and a durable job queue with leases and retries. |
@@ -45,6 +45,17 @@ email. The server detects the type from the content. Gemini tells photos of the 
 the relevant text from documents, and writes down recordings with a speaker and a time for each turn. Everything becomes
 the same kind of numbered segment, so quotes, speaker rules and double-checks work the same way. Transcripts in Reonic's
 JSON format can still be imported.
+
+## Live text and translation
+
+While recording, the phone shows what is being said and translates it into English, German, French, Spanish or
+Portuguese. It connects directly to Gradium with two streams: speech-to-text with automatic language detection, and the
+`stt-translate` model. The server only hands out links with a token that works once and expires within seconds, so the API key never
+reaches the phone. In a test with a German recording, the first words appeared after about 1.6 seconds. Translations
+arrive sentence by sentence, so they take longer.
+
+The live text is a preview. It isn't saved or used as evidence, and recording continues without it. The final text is
+made from the recording: by Gemini for conversations, because it tells speakers apart, and by Gradium for voice notes.
 
 ## Connect other software
 
@@ -181,6 +192,8 @@ will be harder. We haven't measured it on real recordings.
 - The text of a document comes from Gemini. Its quotes are only checked against that text, so check important numbers in
   the original, which is one click away.
 - If iOS closes the app during a conversation recording, that recording is lost. Recordings are limited to 45 minutes.
+- The live translation has only been tested with clean, generated speech. We translated with a target language set on the
+  speech-to-text connection. Gradium's guides describe translation only for speech-to-speech, so this may change.
 - Deleting a recording removes the file, its text and the current results. Copies in the server's model cache stay until
   the cache is cleared or a new container starts, and database backups keep them until they expire.
 - Model confidence does not separate right from wrong answers, including the wrong fill. The rules and verifier do that work.
@@ -209,7 +222,8 @@ will be harder. We haven't measured it on real recordings.
   browsers don't send to the server. It works for 7 days and stops working when the visit is approved. Customers never
   see results and are told not to open meter cabinets, climb on roofs or touch wiring.
 - **Recordings need everyone's agreement.** The app shows what to say first, and the server rejects a conversation without
-  a recorded confirmation. A recording can be deleted again. We designed this with § 201 of the German Criminal Code in
+  a recorded confirmation. A recording can be deleted again. The server then refuses to take that file back, and phones
+  delete their copy the next time they sync. We designed this with § 201 of the German Criminal Code in
   mind, but it isn't legal advice: get legal review before real use.
 - Documents, emails and conversations are treated as data. Assistants can read them through MCP, but can only create drafts.
 - Webhooks only go to public HTTPS addresses. The address is checked again when connecting, and redirects aren't followed.
@@ -221,8 +235,8 @@ will be harder. We haven't measured it on real recordings.
   still has unsent files can't be connected to another server.
 - The apps re-encode photos before upload, which removes EXIF data such as the GPS position. Uploads are checked by
   content, size and SHA-256, and stored under generated names.
-- Photos, conversation recordings, documents and transcripts are sent to Gemini. Voice notes, and the text that is read
-  aloud, go to Gradium (EU endpoint by default). Vonage receives the phone number that a code is sent to.
+- Photos, conversation recordings, documents and transcripts are sent to Gemini. Voice notes, live audio for
+  text and translation, and the text that is read aloud go to Gradium (EU endpoint by default). Vonage receives the phone number that a code is sent to.
 - ClickHouse receives statuses, rules, timings, token counts and technical ids, never answers, quotes or photos. Tavily
   receives only fixed, generic search terms.
 - Spoken texts use photo instructions, photo feedback and open points, not detected risks or costs, because the customer may be listening. They are off while a
@@ -234,7 +248,7 @@ will be harder. We haven't measured it on real recordings.
 | Partner | Used for | Status |
 | --- | --- | --- |
 | **Google DeepMind** | Gemini 4 Hydrogen for all three stages, for recordings with several speakers and for documents; Gemini image model for two test photos | Live |
-| **Gradium** | Spoken instructions for every photo, spoken feedback and the check before leaving (text-to-speech); voice notes become evidence (speech-to-text) | Live |
+| **Gradium** | Spoken instructions for every photo, spoken feedback and the check before leaving (text-to-speech); live text and translation while recording (streaming); voice notes become evidence (speech-to-text) | Live |
 | **Vonage** | Verify v2: two-step sign-in for planners, and text-message codes for customers | Built; tested with a simulated service, not yet with a real text message |
 | **ClickHouse** | Traces, answer revisions and evaluation history, shown under "Quality" | Live |
 | **Tavily** | Looks up public rules for flags such as asbestos or old meter cabinets | Live |

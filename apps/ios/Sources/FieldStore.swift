@@ -135,7 +135,7 @@ final class FieldStore {
         do { replace(try await api.visit(visitID)) } catch { handle(error, showsMessage: false) }
     }
 
-    private func apply(_ new: [Visit]) {
+    func apply(_ new: [Visit]) {
         visits = new
         let listed = Set(new.map(\.id))
         let stored = Set(new.flatMap { $0.assets.map(\.id) })
@@ -145,6 +145,7 @@ final class FieldStore {
         finished.forEach(files.remove)
         captures.removeAll { $0.state == .uploaded && !listed.contains($0.visitID) }
         finishing.formIntersection(listed)
+        new.forEach(removeDeleted)
         save()
     }
 
@@ -152,13 +153,25 @@ final class FieldStore {
         if let index = visits.firstIndex(where: { $0.id == visit.id }) { visits[index] = visit } else { visits.append(visit) }
         let stored = Set(visit.assets.map(\.id))
         for index in captures.indices where stored.contains(captures[index].id) { captures[index].state = .uploaded }
+        removeDeleted(visit)
         save()
+    }
+
+    /// When the office deletes a recording, for example because someone withdrew their agreement, this phone's copy goes too.
+    private func removeDeleted(_ visit: Visit) {
+        let deleted = Set(visit.deleted ?? [])
+        for capture in captures where deleted.contains(capture.id) {
+            files.remove(capture)
+            Task { await uploader.cancel(id: capture.id) }
+        }
+        captures.removeAll { deleted.contains($0.id) }
     }
 
     // MARK: Capturing
 
     /// Saves the file and its record on the phone. Only after that does the upload start.
-    func add(_ data: Data, kind: Capture.Kind, visitID: String, shotID: String? = nil, taskID: String? = nil, consentAt: Date? = nil) throws {
+    @discardableResult
+    func add(_ data: Data, kind: Capture.Kind, visitID: String, shotID: String? = nil, taskID: String? = nil, consentAt: Date? = nil) throws -> String {
         if let storageProblem { throw APIError(status: 0, message: storageProblem) }
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let capture = Capture(id: UUID().uuidString.lowercased(), visitID: visitID, kind: kind, shotID: shotID, taskID: taskID, capturedAt: .now, sha256: hash, consentAt: consentAt)
@@ -171,6 +184,7 @@ final class FieldStore {
         }
         captures.append(capture)
         Task { await startUploads() }
+        return capture.id
     }
 
     /// Only for files the server doesn't have.
@@ -182,16 +196,29 @@ final class FieldStore {
         files.remove(capture)
     }
 
-    /// For recordings and documents, for example when someone withdraws their agreement. The server has to confirm it first.
-    func delete(_ asset: RemoteAsset, visitID: String) async {
-        guard let api else { return }
+    /// Deletes a photo, recording or document everywhere. A file that isn't sent yet only exists here. Otherwise the
+    /// server has to confirm it first, so nothing can stay there without anyone noticing.
+    func delete(_ assetID: String, visitID: String) async {
+        let isStored = visit(visitID)?.assets.contains { $0.id == assetID } ?? false
+        if !isStored, let capture = captures.first(where: { $0.id == assetID }), capture.state != .uploaded {
+            await discard(capture)
+            // It may have arrived just before the upload was cancelled.
+            if isOnline, let api, let visit = try? await api.deleteAsset(visitID: visitID, assetID: assetID) { replace(visit) }
+            return
+        }
+        guard isOnline, let api else {
+            return message = String(localized: "Deleting this needs a connection, because the office already has it. Please try again later.")
+        }
         do {
-            let visit = try await api.deleteAsset(visitID: visitID, assetID: asset.id)
-            captures.filter { $0.id == asset.id }.forEach(files.remove)
-            captures.removeAll { $0.id == asset.id }
-            replace(visit)
+            replace(try await api.deleteAsset(visitID: visitID, assetID: assetID))
+        } catch let error as APIError where error.status == 404 {
+            // Perhaps an earlier attempt worked and only its answer got lost. Then the refreshed visit says so.
+            await refresh(visitID)
+            if visit(visitID)?.assets.contains(where: { $0.id == assetID }) == true { message = error.message }
         } catch { handle(error, showsMessage: true) }
     }
+    func liveURL() async -> URL? { try? await api?.liveURL() }
+    func transcript(visitID: String, assetID: String) async -> [SpokenSegment]? { try? await api?.transcript(visitID: visitID, assetID: assetID) }
 
     private func startUploads() async {
         guard let api else { return }

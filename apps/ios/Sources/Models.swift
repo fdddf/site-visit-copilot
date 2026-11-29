@@ -16,6 +16,21 @@ nonisolated struct Visit: Codable, Identifiable, Equatable, Sendable {
     let tasks: [FollowUp]
     let assets: [RemoteAsset]
     let check: Check
+    /// Files that were deleted on the server. This phone must not keep or send them.
+    var deleted: [String]? = nil
+}
+
+nonisolated struct SpokenSegment: Decodable, Equatable, Sendable {
+    let timeSeconds: Double
+    let speaker: String
+    let text: String
+    let role: String?
+
+    /// "Consultant (Speaker 1)" once the visit has been checked, "Speaker 1" before that.
+    var name: String {
+        guard let role, role != "other", role != "document" else { return speaker }
+        return "\(role.replacing("_", with: " ").capitalized) (\(speaker))"
+    }
 }
 
 /// A photo the checklist asks for.
@@ -57,6 +72,8 @@ nonisolated struct RemoteAsset: Codable, Identifiable, Equatable, Sendable {
     /// Whether a recording or document has been turned into text.
     var read: Bool? = nil
     var speakers: Int? = nil
+    /// Captured by this worker, who may also delete it.
+    var mine: Bool? = nil
 
     /// Still being checked or read, so the results don't include it yet.
     var isPending: Bool {

@@ -84,6 +84,9 @@ struct ShotSheet: View {
                             PhotoThumbnail(visitID: visitID, assetID: photo.0).aspectRatio(4 / 3, contentMode: .fit)
                                 .listRowInsets(EdgeInsets())
                             if !photo.2.isEmpty { Label(photo.2, systemImage: "exclamationmark.bubble").foregroundStyle(.attention) }
+                            if canCapture, remote.first(where: { $0.id == photo.0 }).map({ $0.mine == true }) ?? true {
+                                DeleteButton(title: "Delete photo", assetID: photo.0, visitID: visitID)
+                            }
                         } footer: {
                             Text(photo.1, format: .dateTime.hour().minute())
                         }
@@ -110,6 +113,10 @@ struct VisitView: View {
     @Environment(VoiceGuide.self) private var guide
     @Environment(ConversationRecorder.self) private var conversation
     @State private var isAskingConsent = false
+    @State private var isShowingLiveText = false
+    @State private var opensLiveText = false
+    @State private var isImporting = false
+    @State private var importedAudio: ImportedAudio?
     let visitID: String
     @State private var target: CaptureTarget?
     @State private var noteTask: FollowUp?
@@ -147,7 +154,7 @@ struct VisitView: View {
                     }
                 }
                 .disabled(!canCapture)
-                ExtrasSection(visitID: visitID, assets: visit.assets, captures: captures)
+                ExtrasSection(visitID: visitID, assets: visit.assets, captures: captures, canDelete: canCapture)
             }
             .listStyle(.insetGrouped)
             .navigationTitle(visit.customer)
@@ -162,6 +169,7 @@ struct VisitView: View {
                                  target = CaptureTarget(shotID: nil, taskID: nil, title: String(localized: "Document"),
                                                         help: String(localized: "A bill, invoice or quote. Fill the picture, avoid reflections and hold still."), kind: .document)
                              },
+                             addAudio: { isImporting = true },
                              addNote: { isRecording = true }, isConversationRunning: conversation.isRecording,
                              addConversation: { isAskingConsent = true },
                              finish: {
@@ -177,7 +185,16 @@ struct VisitView: View {
                     target = CaptureTarget(shotID: shot.id, taskID: nil, title: shot.title, help: shot.help)
                 }
             }
-            .sheet(isPresented: $isAskingConsent) { ConsentSheet(visitID: visitID) }
+            .sheet(isPresented: $isShowingLiveText) { LiveSheet() }
+            .sheet(isPresented: $isAskingConsent, onDismiss: {
+                // One sheet has to close before the next can open.
+                isShowingLiveText = opensLiveText
+                opensLiveText = false
+            }) { ConsentSheet(visitID: visitID) { opensLiveText = true } }
+            .sheet(item: $importedAudio) { ImportConsentSheet(visitID: visitID, audio: $0) }
+            .fileImporter(isPresented: $isImporting, allowedContentTypes: [.audio]) { result in
+                do { importedAudio = try ImportedAudio(result.get()) } catch { store.message = error.localizedDescription }
+            }
             .task(id: visit.shots) { await guide.prepare(visit, store: store) }
             .sheet(isPresented: $isRecording) { RecorderView(visitID: visitID, taskID: nil, prompt: "Say what you saw or what the customer told you.") }
             .sheet(item: $noteTask) { RecorderView(visitID: visitID, taskID: $0.id, prompt: "\($0.title)\n\($0.instructions)") }
@@ -367,12 +384,15 @@ struct ShotStatus: View {
     }
 }
 
+struct OpenPhoto: Identifiable { let id: String }
+
 struct ExtrasSection: View {
-    @Environment(FieldStore.self) private var store
-    @State private var deleting: RemoteAsset?
+    @State private var openMaterial: RemoteAsset?
+    @State private var openPhoto: OpenPhoto?
     let visitID: String
     let assets: [RemoteAsset]
     let captures: [Capture]
+    let canDelete: Bool
 
     private var remoteIDs: Set<String> { Set(assets.map(\.id)) }
     private var notes: [RemoteAsset] { assets.filter { $0.kind != .photo } }
@@ -392,33 +412,30 @@ struct ExtrasSection: View {
         if !notes.isEmpty || !unsent.isEmpty {
             Section("Recordings, documents and unsent files") {
                 ForEach(notes) { note in
-                    MaterialRow(asset: note)
-                        .swipeActions { Button("Delete") { deleting = note }.tint(.red) }
-                        .accessibilityAction(named: "Delete") { deleting = note }
-                        .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { deleting = note } }
+                    Button { openMaterial = note } label: { MaterialRow(asset: note).foregroundStyle(Color.primary) }
+                        .disabled(note.kind == .other)
+                        .accessibilityHint("Opens the original and its text")
                 }
                 ForEach(unsent) { UnsentCaptureRow(capture: $0) }
             }
-        }
-        if let deleting {
-            Section {
-                Text("Delete this for good? It's also removed at the office, together with everything that was quoted from it.").font(.headline)
-                MaterialRow(asset: deleting)
-                Button("Delete", role: .destructive) {
-                    self.deleting = nil
-                    Task { await store.delete(deleting, visitID: visitID) }
-                }
-                Button("Keep it") { self.deleting = nil }
-            }
+            .sheet(item: $openMaterial) { MaterialSheet(visitID: visitID, asset: $0, canDelete: canDelete && $0.mine == true) }
         }
         if !extraPhotoIDs.isEmpty {
             Section("Other photos") {
                 ScrollView(.horizontal) {
                     HStack {
-                        ForEach(extraPhotoIDs, id: \.self) { PhotoThumbnail(visitID: visitID, assetID: $0).frame(width: 88, height: 88) }
+                        ForEach(extraPhotoIDs, id: \.self) { id in
+                            Button { openPhoto = OpenPhoto(id: id) } label: { PhotoThumbnail(visitID: visitID, assetID: id).frame(width: 88, height: 88) }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Open photo")
+                        }
                     }
                 }
                 .scrollIndicators(.hidden)
+            }
+            .sheet(item: $openPhoto) { photo in
+                PhotoSheet(visitID: visitID, assetID: photo.id,
+                           canDelete: canDelete && (assets.first { $0.id == photo.id }.map { $0.mine == true } ?? true))
             }
         }
     }
@@ -485,6 +502,7 @@ struct VisitActions: View {
     let waiting: Int
     let addPhoto: () -> Void
     let addDocument: () -> Void
+    let addAudio: () -> Void
     let addNote: () -> Void
     let isConversationRunning: Bool
     let addConversation: () -> Void
@@ -502,6 +520,7 @@ struct VisitActions: View {
                     Menu {
                         Button("Voice note", systemImage: "mic", action: addNote).disabled(isConversationRunning)
                         Button("Document", systemImage: "doc.text.viewfinder", action: addDocument)
+                        Button("Audio file", systemImage: "waveform.badge.plus", action: addAudio)
                         Button("Another photo", systemImage: "camera", action: addPhoto)
                     } label: {
                         BarLabel(title: "Add", systemImage: "plus")

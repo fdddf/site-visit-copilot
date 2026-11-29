@@ -10,10 +10,12 @@ final class Recorder {
     private(set) var phase = Phase.idle
     private(set) var elapsed: TimeInterval = 0
     var error: String?
+    let live = LiveTranscriber()
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
 
-    func start() async {
+    /// Without a store there is no live text.
+    func start(store: FieldStore? = nil) async {
         error = nil
         guard await AVAudioApplication.requestRecordPermission() else { return phase = .denied }
         do {
@@ -30,6 +32,7 @@ final class Recorder {
             self.recorder = recorder
             elapsed = 0
             phase = .recording
+            if let store { live.start(store: store) }
             while phase == .recording {
                 // Also ends here when a phone call or the time limit stops the recording.
                 guard recorder.isRecording else { return stop() }
@@ -45,6 +48,7 @@ final class Recorder {
     }
     func stop() {
         guard phase == .recording else { return }
+        live.stop()
         recorder?.stop()
         recorder = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -71,14 +75,15 @@ struct RecorderView: View {
             VStack(spacing: 24) {
                 Text(prompt).font(.title3).multilineTextAlignment(.center)
                 Text(Duration.seconds(recorder.elapsed), format: .time(pattern: .minuteSecond))
-                    .font(.system(size: 56, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 40, weight: .semibold).monospacedDigit())
                     .accessibilityLabel("Recording time")
+                if recorder.phase == .recording || recorder.phase == .recorded { LiveTextView(live: recorder.live) }
                 if recorder.phase == .denied { Text("Allow microphone access in Settings to record notes.").foregroundStyle(.attention) }
                 if let error = recorder.error { Text(error).foregroundStyle(.attention) }
-                Spacer(minLength: 0)
+                if recorder.phase == .idle || recorder.phase == .denied { Spacer(minLength: 0) }
                 switch recorder.phase {
                 case .idle, .denied:
-                    Button("Start recording", systemImage: "mic.fill") { Task { await recorder.start() } }.buttonStyle(.primary)
+                    Button("Start recording", systemImage: "mic.fill") { Task { await recorder.start(store: store) } }.buttonStyle(.primary)
                 case .recording:
                     Button("Stop", systemImage: "stop.fill") { recorder.stop() }.buttonStyle(.primary)
                 case .recorded:
@@ -91,7 +96,7 @@ struct RecorderView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .interactiveDismissDisabled(recorder.phase == .recording || recorder.phase == .recorded)
         .onDisappear { recorder.discard() }
         .sensoryFeedback(.start, trigger: recorder.phase == .recording) { _, isRecording in isRecording }

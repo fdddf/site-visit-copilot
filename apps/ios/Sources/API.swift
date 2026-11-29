@@ -118,6 +118,18 @@ nonisolated struct API: Sendable {
     func spokenSteps(_ id: String) async throws -> Data { try await Self.send(request("visits/\(id)/steps.wav")) }
     func spokenInstructions(visitID: String, shotID: String) async throws -> Data { try await Self.send(request("visits/\(visitID)/shots/\(shotID)/speech.wav")) }
     func spokenCheck(visitID: String, assetID: String) async throws -> Data { try await Self.send(request("visits/\(visitID)/assets/\(assetID)/speech.wav")) }
+    /// A link for one live connection. It expires within seconds.
+    func liveURL() async throws -> URL {
+        struct Reply: Decodable { let url: URL }
+        let url = try Self.decoder.decode(Reply.self, from: try await Self.send(request("live", method: "POST"))).url
+        // Speech only travels encrypted.
+        guard url.scheme == "wss" else { throw URLError(.appTransportSecurityRequiresSecureConnection) }
+        return url
+    }
+    func transcript(visitID: String, assetID: String) async throws -> [SpokenSegment] {
+        struct Reply: Decodable { let segments: [SpokenSegment] }
+        return try Self.decoder.decode(Reply.self, from: try await Self.send(request("visits/\(visitID)/assets/\(assetID)/transcript"))).segments
+    }
     func deleteAsset(visitID: String, assetID: String) async throws -> Visit {
         try Self.decoder.decode(Visit.self, from: try await Self.send(request("visits/\(visitID)/assets/\(assetID)", method: "DELETE")))
     }

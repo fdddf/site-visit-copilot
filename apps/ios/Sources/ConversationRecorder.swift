@@ -13,6 +13,7 @@ final class ConversationRecorder {
     ]
     private(set) var isRecording = false
     private(set) var elapsed: TimeInterval = 0
+    let live = LiveTranscriber()
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var save: ((Data) throws -> Void)?
     @ObservationIgnored private weak var store: FieldStore?
@@ -45,6 +46,7 @@ final class ConversationRecorder {
         save = { [weak store] in try store?.add($0, kind: .conversation, visitID: visitID, consentAt: consentAt) }
         elapsed = 0
         isRecording = true
+        live.start(store: store)
         Task { await watch() }
         return nil
     }
@@ -66,6 +68,7 @@ final class ConversationRecorder {
         guard isRecording, let recorder else { return }
         isRecording = false
         self.recorder = nil
+        live.stop()
         recorder.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         guide?.isMuted = false
@@ -87,6 +90,7 @@ struct ConsentSheet: View {
     @Environment(ConversationRecorder.self) private var conversation
     @Environment(\.dismiss) private var dismiss
     let visitID: String
+    let onStart: () -> Void
     @State private var hasAgreed = false
     @State private var isStarting = false
     @State private var problem: String?
@@ -95,7 +99,7 @@ struct ConsentSheet: View {
         NavigationStack {
             List {
                 Section("Say this to everyone in the room") {
-                    Text("“May I record our conversation? It's turned into text by an AI service, so that nothing gets forgotten. You can say no. You can also ask me to stop or delete it at any time.”")
+                    Text("“May I record our conversation? AI services turn it into text and translate it, so that nothing gets forgotten. You can say no. You can also ask me to stop or delete it at any time.”")
                         .font(.title3)
                         .padding(.vertical, 6)
                 }
@@ -115,7 +119,10 @@ struct ConsentSheet: View {
                     Task {
                         problem = await conversation.start(visitID: visitID, consentAt: .now, store: store, guide: guide)
                         isStarting = false
-                        if problem == nil { dismiss() }
+                        if problem == nil {
+                            onStart()
+                            dismiss()
+                        }
                     }
                 }
                 .buttonStyle(.primary)
@@ -131,6 +138,8 @@ struct ConsentSheet: View {
 struct RecordingBar: View {
     @Environment(ConversationRecorder.self) private var conversation
     var note: LocalizedStringKey?
+    var opensText = true
+    @State private var isShowingText = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -140,6 +149,11 @@ struct RecordingBar: View {
                 if let note { Text(note).font(.caption) }
             }
             Spacer(minLength: 0)
+            if opensText {
+                Button { isShowingText = true } label: { Image(systemName: "captions.bubble").font(.title3).frame(minWidth: 44, minHeight: 44) }
+                    .accessibilityLabel("Live text and translation")
+                    .sheet(isPresented: $isShowingText) { LiveSheet() }
+            }
             Button("Stop") { conversation.stop() }.font(.headline).frame(minWidth: 60, minHeight: 44)
         }
     }

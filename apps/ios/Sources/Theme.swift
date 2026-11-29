@@ -29,6 +29,27 @@ extension ButtonStyle where Self == PrimaryButtonStyle {
     static var primary: PrimaryButtonStyle { PrimaryButtonStyle() }
 }
 
+extension Capture.Kind {
+    var title: LocalizedStringKey {
+        switch self {
+        case .photo: "Photo"
+        case .voice: "Voice note"
+        case .conversation: "Conversation"
+        case .document: "Document"
+        case .other: "File"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .photo: "photo"
+        case .voice: "waveform"
+        case .conversation: "person.2.wave.2"
+        case .document: "doc.text"
+        case .other: "doc"
+        }
+    }
+}
+
 extension Visit.Status {
     var title: LocalizedStringKey {
         switch self {

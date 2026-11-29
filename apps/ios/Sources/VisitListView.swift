@@ -152,7 +152,7 @@ struct UnsentCaptureRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Label(capture.kind == .photo ? "Photo" : "Voice note", systemImage: capture.kind == .photo ? "photo" : "waveform")
+                Label(capture.kind.title, systemImage: capture.kind.symbol)
                 Text(capture.capturedAt, format: .dateTime.day().month().hour().minute()).font(.footnote).foregroundStyle(.secondary)
                 if case .rejected(let reason) = capture.state { Text(reason).font(.footnote).foregroundStyle(.attention) }
             }

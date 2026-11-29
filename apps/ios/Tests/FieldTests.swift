@@ -137,4 +137,22 @@ struct FieldTests {
         #expect(guide.cacheFile("../state") == nil)
         #expect(guide.cacheFile("") == nil)
     }
+
+    @Test func filesDeletedAtTheOfficeAreRemovedHereAndUnsentOnesCanBeUndone() async throws {
+        let files = try LocalFiles(root: folder())
+        let store = FieldStore(files: files, connection: nil)
+        let wrong = try store.add(Data("a".utf8), kind: .photo, visitID: "v")
+        let recording = try store.add(Data("b".utf8), kind: .conversation, visitID: "v", consentAt: .now)
+        let wrongFile = try store.fileURL(#require(store.captures.first))
+        let recordingFile = try store.fileURL(#require(store.captures.last))
+        await store.delete(wrong, visitID: "v")
+        #expect(store.captures.map(\.id) == [recording])
+        #expect(!FileManager.default.fileExists(atPath: wrongFile.path))
+
+        let check = Check(running: false, progress: "", current: true, failed: false, steps: [])
+        store.apply([Visit(id: "v", customer: "", address: "", scheduledAt: .now, status: .in_progress, shots: [], tasks: [], assets: [], check: check, deleted: [recording])])
+        #expect(store.captures.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: recordingFile.path))
+        #expect(try files.load().captures.isEmpty)
+    }
 }

@@ -115,7 +115,7 @@ struct CameraScreen: View {
     @State private var target: CaptureTarget
     @State private var model = CameraModel()
     @State private var pickedItem: PhotosPickerItem?
-    @State private var saved: String?
+    @State private var saved: SavedPhoto?
     /// Photos the worker chose to skip in this session, so "next" moves on.
     @State private var skipped: Set<String> = []
     /// Photos that had already been checked when the camera opened, or whose result has been announced.
@@ -159,7 +159,7 @@ struct CameraScreen: View {
                 PhotoReview(photo: photo, retake: { model.photo = nil }, use: { save(photo) })
             } else {
                 VStack(spacing: 0) {
-                    CameraGuide(title: target.title, help: target.help, isRetake: target.isRetake, progress: isGuided ? progress : nil, saved: saved, canSpeak: target.shotID != nil, repeatInstructions: speakTarget, close: { dismiss() },
+                    CameraGuide(title: target.title, help: target.help, isRetake: target.isRetake, progress: isGuided ? progress : nil, saved: saved?.target.title, undo: undo, canSpeak: target.shotID != nil, repeatInstructions: speakTarget, close: { dismiss() },
                                 skip: isGuided ? {
                                     skipped.insert(target.shotID ?? "")
                                     if let next = next(after: target.shotID) { target = next } else { dismiss() }
@@ -208,21 +208,36 @@ struct CameraScreen: View {
         .sensoryFeedback(.success, trigger: model.photo != nil) { _, isTaken in isTaken }
     }
 
+    private func undo() {
+        guard let last = saved else { return }
+        saved = nil
+        feedback = nil
+        announced.insert(last.id) // its check no longer matters
+        target = last.target
+        Task { await store.delete(last.id, visitID: visitID) }
+    }
     private func save(_ photo: PreparedPhoto) {
         do {
-            try store.add(photo.jpeg, kind: target.kind, visitID: visitID, shotID: target.shotID, taskID: target.taskID)
+            let id = try store.add(photo.jpeg, kind: target.kind, visitID: visitID, shotID: target.shotID, taskID: target.taskID)
             guard let next = next(after: target.shotID) else { return dismiss() }
-            saved = target.title
+            let new = SavedPhoto(id: id, target: target)
+            saved = new
             model.photo = nil
             target = next
             Task {
-                try? await Task.sleep(for: .seconds(3))
-                saved = nil
+                try? await Task.sleep(for: .seconds(8))
+                if saved == new { saved = nil }
             }
         } catch {
             model.error = error.localizedDescription
         }
     }
+}
+
+/// The last photo, which can be undone for a moment without leaving the camera.
+struct SavedPhoto: Equatable {
+    let id: String
+    let target: CaptureTarget
 }
 
 /// What the AI said about a photo taken earlier in this session.
@@ -263,6 +278,7 @@ struct CameraGuide: View {
     let isRetake: Bool
     let progress: VisitProgress?
     let saved: String?
+    let undo: () -> Void
     let canSpeak: Bool
     let repeatInstructions: () -> Void
     let close: () -> Void
@@ -287,8 +303,13 @@ struct CameraGuide: View {
             }
             if conversation.isRecording { RecordingBar(note: "Spoken instructions are off while recording.") }
             if let saved {
-                Label("Saved: \(saved)", systemImage: "checkmark.circle.fill").font(.subheadline).foregroundStyle(Color(red: 0.5, green: 0.88, blue: 0.77))
-                    .transition(.opacity)
+                HStack {
+                    Label("Saved: \(saved)", systemImage: "checkmark.circle.fill").font(.subheadline).foregroundStyle(Color(red: 0.5, green: 0.88, blue: 0.77))
+                    Spacer(minLength: 0)
+                    Button("Undo", action: undo).font(.headline).frame(minWidth: 60, minHeight: 44, alignment: .trailing)
+                        .accessibilityHint("Deletes this photo so you can take it again")
+                }
+                .transition(.opacity)
             }
             HStack(alignment: .top) {
                 Text(isRetake ? "Retake: \(title)" : title).font(.title3.bold())

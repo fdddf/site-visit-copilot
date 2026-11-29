@@ -55,6 +55,30 @@ struct RecorderTests {
         player.stop()
     }
 
+    /// The live text listens at the same time as the recorder. Neither may disturb the other.
+    @Test(.enabled(if: canRecord)) func liveTextAndRecordingShareTheMicrophone() async throws {
+        let recorder = Recorder()
+        let run = Task { await recorder.start() }
+        try await Task.sleep(for: .seconds(1))
+        try #require(recorder.phase == .recording)
+        let tap = MicrophoneTap()
+        let chunks = tap.chunks()
+        try tap.start()
+        let counting = Task {
+            var count = 0
+            for await _ in chunks { count += 1 }
+            return count
+        }
+        try await Task.sleep(for: .seconds(2))
+        #expect(recorder.phase == .recording && recorder.elapsed > 2)
+        tap.stop()
+        #expect(await counting.value > 10)
+        recorder.stop()
+        await run.value
+        #expect(try recorder.data().count > 24_000 * 2 * 2) // the recording has no gap
+        recorder.discard()
+    }
+
     /// 0.5 seconds of 24 kHz, 16-bit mono WAV.
     private var silence: Data {
         func bytes(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
