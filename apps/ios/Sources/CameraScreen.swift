@@ -85,15 +85,32 @@ final class CameraModel {
     var isFlashOn = false
     var photo: PreparedPhoto?
     var error: String?
+    /// Only in the simulator: the picture that replaces the camera.
+    private(set) var demoPhoto: URL?
+    @ObservationIgnored private var demoKey = "*"
+    @ObservationIgnored private static var demoTaken: [String: Int] = [:]
     @ObservationIgnored let camera = CameraSession()
 
     func start() async {
+        if !DemoMedia.photos.isEmpty {
+            return phase = .ready
+        }
         guard await AVCaptureDevice.requestAccess(for: .video) else { return phase = .denied }
         phase = await camera.start() ? .ready : .unavailable
+    }
+    func showDemo(for title: String) {
+        guard !DemoMedia.photos.isEmpty else { return }
+        demoKey = DemoMedia.photos.keys.first { title.hasPrefix($0) } ?? "*"
+        let choices = DemoMedia.photos[demoKey] ?? []
+        demoPhoto = choices.isEmpty ? nil : choices[min(Self.demoTaken[demoKey, default: 0], choices.count - 1)]
     }
     func shoot() async {
         isBusy = true
         defer { isBusy = false }
+        if let current = demoPhoto {
+            Self.demoTaken[demoKey, default: 0] += 1
+            return await use(try? Data(contentsOf: current))
+        }
         await use(await camera.takePhoto(flash: isFlashOn))
     }
     func pick(_ item: PhotosPickerItem) async {
@@ -171,7 +188,7 @@ struct CameraScreen: View {
                             self.feedback = nil
                         } dismiss: { self.feedback = nil }
                     }
-                    CameraContent(phase: model.phase, session: model.camera.session)
+                    CameraContent(phase: model.phase, session: model.camera.session, demoPhoto: model.demoPhoto)
                     CameraControls(canShoot: model.phase == .ready && !model.isBusy, isFlashOn: $model.isFlashOn, pickedItem: $pickedItem) {
                         Task { await model.shoot() }
                     }
@@ -182,6 +199,7 @@ struct CameraScreen: View {
         .task {
             announced = Set(store.visit(visitID)?.assets.filter { $0.check != nil }.map(\.id) ?? [])
             speakTarget()
+            model.showDemo(for: target.title)
             await model.start()
         }
         .task {
@@ -192,7 +210,10 @@ struct CameraScreen: View {
                 await store.refresh(visitID)
             }
         }
-        .onChange(of: target) { speakTarget() }
+        .onChange(of: target) {
+            speakTarget()
+            model.showDemo(for: target.title)
+        }
         .onChange(of: store.visit(visitID)?.assets) { announceChecks() }
         .onChange(of: model.photo != nil) { _, isReviewing in if isReviewing { guide.stop() } }
         .onDisappear {
@@ -331,13 +352,19 @@ struct CameraGuide: View {
 struct CameraContent: View {
     let phase: CameraModel.Phase
     let session: AVCaptureSession
+    var demoPhoto: URL?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         Group {
             switch phase {
             case .starting: ProgressView()
-            case .ready: CameraPreview(session: session)
+            case .ready:
+                if let demoPhoto, let image = UIImage(contentsOfFile: demoPhoto.path) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    CameraPreview(session: session)
+                }
             case .unavailable: ContentUnavailableView("No camera here", systemImage: "camera.slash", description: Text("Choose a photo from the library instead."))
             case .denied:
                 ContentUnavailableView {

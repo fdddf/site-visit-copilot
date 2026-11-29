@@ -15,6 +15,7 @@ final class ConversationRecorder {
     private(set) var elapsed: TimeInterval = 0
     let live = LiveTranscriber()
     @ObservationIgnored private var recorder: AVAudioRecorder?
+    @ObservationIgnored private var demo: Task<Void, Never>?
     @ObservationIgnored private var save: ((Data) throws -> Void)?
     @ObservationIgnored private weak var store: FieldStore?
     @ObservationIgnored private weak var guide: VoiceGuide?
@@ -22,6 +23,10 @@ final class ConversationRecorder {
     /// Returns a message if it couldn't start.
     func start(visitID: String, consentAt: Date, store: FieldStore, guide: VoiceGuide) async -> String? {
         guard !isRecording else { return nil }
+        if let recording = DemoMedia.recording {
+            startDemo(recording, visitID: visitID, consentAt: consentAt, store: store, guide: guide)
+            return nil
+        }
         guard await AVAudioApplication.requestRecordPermission() else { return String(localized: "Allow microphone access in Settings to record.") }
         // The sheet may have been closed while iOS asked for permission.
         guard !Task.isCancelled, !isRecording else { return nil }
@@ -53,6 +58,23 @@ final class ConversationRecorder {
         return nil
     }
 
+    /// Only in the simulator: a prepared recording, and the microphone stays off.
+    private func startDemo(_ recording: URL, visitID: String, consentAt: Date, store: FieldStore, guide: VoiceGuide) {
+        guide.isMuted = true
+        self.guide = guide
+        self.store = store
+        isRecording = true
+        live.start(store: store)
+        let start = Date.now
+        demo = Task {
+            while !Task.isCancelled {
+                elapsed = Date.now.timeIntervalSince(start)
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        save = { [weak store] _ in try store?.add(Data(contentsOf: recording), kind: .conversation, visitID: visitID, consentAt: consentAt) }
+    }
+
     private func watch() async {
         while isRecording, let recorder {
             guard recorder.isRecording else {
@@ -67,6 +89,16 @@ final class ConversationRecorder {
     }
 
     func stop() {
+        if isRecording, let demo {
+            demo.cancel()
+            self.demo = nil
+            isRecording = false
+            live.stop()
+            guide?.isMuted = false
+            do { try save?(Data()) } catch { store?.message = error.localizedDescription }
+            save = nil
+            return
+        }
         guard isRecording, let recorder else { return }
         isRecording = false
         self.recorder = nil

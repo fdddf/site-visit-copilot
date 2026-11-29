@@ -33,7 +33,7 @@
     },
     {
       "id": "05_talk",
-      "hold": 4.0,
+      "hold": 1.0,
       "text": "Once everyone agrees, one tap records the conversation. [Gradium](/ɡɹˈAdiəm/) shows the words as people speak, and translates German into English, live. And you can keep taking photos."
     },
     {
@@ -74,12 +74,12 @@
     },
     {
       "id": "10_decide",
-      "hold": 4.0,
+      "hold": 3.0,
       "text": "When the evidence isn't enough, the A.I. doesn't guess. It asks a person. The planner decides, the checklist updates, and a new analysis can't overwrite that decision."
     },
     {
       "id": "11_customer",
-      "hold": 2.0,
+      "hold": 1.0,
       "text": "Still missing something the customer can safely show? Don't send a van. Send a link. [Vonage](/vˈɑnɪʤ/) texts them a code, and they add a photo or an answer on their own phone. No app. No account."
     },
     {

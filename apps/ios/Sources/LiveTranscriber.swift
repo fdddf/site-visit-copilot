@@ -243,6 +243,7 @@ final class LiveTranscriber {
     @ObservationIgnored private var store: FieldStore?
     @ObservationIgnored fileprivate var pacer = TranslationPacer()
     @ObservationIgnored fileprivate var lineEnd: TimeInterval?
+    @ObservationIgnored private var demoSpeech: Task<Void, Never>?
     @ObservationIgnored private var originalTask: Task<Void, Never>?
     @ObservationIgnored private var translationTask: Task<Void, Never>?
 
@@ -256,6 +257,14 @@ final class LiveTranscriber {
         original = LiveText()
         translation = LiveText()
         let tap = MicrophoneTap()
+        if let speech = DemoMedia.speech {
+            listen(to: tap, store: store)
+            demoSpeech = Task {
+                while status == .connecting, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+                await DemoMedia.play(speech, into: tap)
+            }
+            return
+        }
         do {
             try tap.start()
         } catch {
@@ -277,6 +286,8 @@ final class LiveTranscriber {
     }
     /// Has to happen before the audio session is turned off.
     func stop() {
+        demoSpeech?.cancel()
+        demoSpeech = nil
         originalTask?.cancel()
         translationTask?.cancel()
         originalTask = nil

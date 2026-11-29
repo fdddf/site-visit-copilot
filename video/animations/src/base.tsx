@@ -16,6 +16,8 @@ export function sceneOf(cut: Cut, id: string): Timed {
   if (!scene) throw new Error(`No voice-over for ${cut}/${id}. Run narrate.py and prepare.mjs.`);
   return scene;
 }
+/** In the order of the film. */
+export const sceneIds = (cut: Cut) => Object.keys(scenes[cut]);
 export const SceneContext = createContext<Timed>({ frames: 0, words: [] });
 
 /** The frame at which a word is spoken. Fails if it's missing, or said more than once without saying which, so nothing appears at the wrong time unnoticed. */

@@ -96,6 +96,7 @@ final class VoiceGuide {
             try session.setCategory(.playback, mode: .default, options: .duckOthers)
             try session.setActive(true)
             let player = try AVAudioPlayer(data: data)
+            if DemoMedia.isActive { player.volume = 0 } // the Mac stays quiet
             guard player.play() else { throw CocoaError(.fileReadCorruptFile) }
             return player
         } catch {
