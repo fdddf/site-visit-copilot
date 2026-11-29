@@ -1,366 +1,271 @@
-# Site Visit Copilot · Pitch 视频制作脚本 (Remotion + Kokoro-TTS 编排版)
+# Site Visit Copilot：视频脚本
 
-**项目名称**: Site Visit Copilot (Reonic Track · Big Berlin Hack 2026)  
-**技术选型**:
-- **视频引擎**: [Remotion](https://www.remotion.dev/) (React 声明式视频渲染，完美呈现高保真 UI 动效、Mermaid 架构流程图与数据面板)
-- **语音引擎**: [Kokoro-TTS](https://github.com/hexgrad/kokoro) (开源轻量级 82M 参数超逼真 TTS，推荐英文配音 `af_heart` / `af_bella` 或中英双语模型)
-- **分辨率与帧率**: 1920x1080 @ 30fps
-- **推荐总时长**: ~4 分钟（约 7200 帧），可根据各段音频时长（精确到帧）自适应对齐
+**完整版 4:53.8**（按 Reonic 想看的演示内容编排）｜**短版 1:59.2**（比赛总规则要求的 2 分钟视频）｜1920×1080，30 fps｜配音：Kokoro 男声 `am_liam`，语速 1.0
 
----
+> **一句话：Get it right on the first visit. The model proposes. Code decides.**
 
-## 1. 整体架构与工作流设计 (Visual Assets & Schematics)
+## 怎么才有冲击力
 
-在 Remotion 中，我们将系统设计为几个核心的动态可视化组件（React UI + SVG/Canvas 动效）：
+**用真实发现来打动人，不靠编出来的百分比。** 评委可以在产品、GitHub 或 Quality 页面里核对测试结果。
 
-### 1.1 系统架构大图 (System Architecture)
-```
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                                 SITE VISIT COPILOT                                     │
-├───────────────────────────────┬──────────────────────────────────┬─────────────────────┤
-│      1. FIELD CLIENTS         │      2. VERIFICATION PIPELINE    │  3. OFFICE & CLOUD  │
-│                               │                                  │                     │
-│  ┌─────────────────────────┐  │    ┌────────────────────────┐    │ ┌─────────────────┐ │
-│  │ iOS App / Web Capture   │  │    │ Stage 1: Single-Photo  │    │ │ Planner         │ │
-│  │ • Guided Photo Slots    │──┼───>│ • Concurrency = 8      │──┐ │ │ Workbench (Web) │ │
-│  │ • Blur / Exposure Check │  │    │ • SHA-256 Cache        │  │ │ │ • Grounded Quotes │
-│  │ • Spoken Voice Guidance │  │    │ • Opaque Hash Safe     │  │ │ │ • Click-to-Play │ │
-│  │ • Live STT & Translate  │  │    └────────────────────────┘  │ │ │ • Override Locks│ │
-│  └─────────────────────────┘  │                 │              │ │ └─────────────────┘ │
-│                               │                 ▼              │ │          ▲          │
-│  ┌─────────────────────────┐  │    ┌────────────────────────┐  │ │          │          │
-│  │ On-Site Gradium Voice   │  │    │ Stage 2: Claim & Role  │  │ │ ┌─────────────────┐ │
-│  │ • Push-to-Talk Notes    │──┼───>│ • Speaker 1/2 Inference│──┼─┼─┤ Customer 2FA    │ │
-│  │ • German § 201 Consent  │  │    │ • Consultant vs Owner  │  │ │ │ Portal (Vonage) │ │
-│  └─────────────────────────┘  │    │ • Timestamped Quotes   │  │ │ │ • Zero-App SMS  │ │
-│                               │    └────────────────────────┘  │ │ └─────────────────┘ │
-│  ┌─────────────────────────┐  │                 │              │ │          │          │
-│  │ Before-You-Leave Check  │  │                 ▼              │ │          ▼          │
-│  │ • Missing critical angle│  │    ┌────────────────────────┐  │ │ ┌─────────────────┐ │
-│  │ • Immediate retake loop │  │    │ Stage 3: Reconcile     │  │ │ │ Ecosystem Sync  │ │
-│  └─────────────────────────┘  │    │ • Reonic Topological   │  │ │ │ • Signed Webhook│ │
-│                               │    │   Conditional Action   │──┘ │ │ • Official MCP  │ │
-│                               │    │ • Policy & Verifier    │────┼─┤ • ClickHouse OLAP │
-│                               │    │   [Photo vs Statement] │    │ └─────────────────┘ │
-│                               │    └────────────────────────┘    │                     │
-└───────────────────────────────┴──────────────────────────────────┴─────────────────────┘
-```
+1. **前 15 秒就是石棉屋顶：** 对话里没人提到，AI 却在照片里发现了。
+2. **最容易记住的故事：** 一家人说没有电动车，顾问却说 "I'll put a wallbox in anyway"，而照片里已经有一个充电桩。
+3. **用 13/13 证明，也主动展示 1 处错误：** 敢让人看到错误，测试结果才更可信。
+4. **多用真实画面：** 产品功能用录屏；Remotion 只做示意图、数字和转场，**不要重画产品界面**。
 
-### 1.2 拓扑工作流 (Topological Execution Workflow)
-```
-[Unsorted Photos + Audio/Transcript]
-         │
-         ├───> [Stage 1: Photo Triage] (Gemini 4 Hydrogen, 1 photo/call, 0 ID bleed)
-         │           │
-         ├───> [Stage 2: Transcript/Voice] (Speaker Role Inference + Quote Grounding)
-         │           │
-         ▼           ▼
-   [Pass 3a: Gatekeeper Items] (Resolve upstream triggers e.g. "PV interest?", "Heat pump scope?")
-         │
-         ▼
-   [Deterministic Topological Code] (Compute visible Blocks/Segments via ConditionalAction)
-         │
-         ▼
-   [Pass 3b: Dependent Active Items] (Populate UUID partId options; Drop display/signature items)
-         │
-         ├───> [Photo Matches Slot] ──> Status: "filled" + Image attached
-         ├───> [Speech & Clear Photo Conflict] ──> Status: "conflict" (Photo tentative + quote cited)
-         ├───> [Unclear / Occluded Photo] ──> Status: "needs_human" (Specific retake alert)
-         └───> [No Signal Anywhere] ──> Status: "missing" (Hard rule: NEVER GUESS)
-         │
-         ▼
-   [Independent Verification Pass] (Withdraw invalid radio/checkboxes; Keep evidence audit trail)
-```
+## 完整版分镜
 
----
+旁白只在 `video/narration.json` 里改。每段旁白后的停顿是特意留给画面、App 提示音或录音原声的，**别叠加背景旁白**。
 
-## 2. Remotion 分镜、时间轴与 Kokoro 配音台本 (Frame-by-Frame Specification)
+### 1. 开场：石棉 · 0:00.0–0:15.3 · `01_hook`
 
-### 场景结构总览 (Scene Manifest)
+> Imagine an installation crew arriving at a house, and having to stop. There may be asbestos on the garage roof. During the visit, nobody said a word about it. But the warning was there all along, in one photo. Site Visit Copilot finds it, before the crew is booked.
 
-| 场景 ID | 场景名称 | 建议帧数 (30fps) | 时长参考 | Kokoro 语音文件名 |
-|---|---|---|---|---|
-| **Scene1_Intro** | 痛点引入与核心主张 | 0 - 1050 帧 | 35s | `audio_01_intro.wav` |
-| **Scene2_Field** | 现场工人体验与闭环自检 | 1050 - 2400 帧 | 45s | `audio_02_field.wav` |
-| **Scene3_Arch** | 架构图与核心工作流动效 | 2400 - 4200 帧 | 60s | `audio_03_arch_workflow.wav` |
-| **Scene4_Workbench** | 规划师工作台与客户闭环 | 4200 - 5550 帧 | 45s | `audio_04_workbench_customer.wav` |
-| **Scene5_Benchmark** | 评测战绩、安全与商业价值 | 5550 - 6750 帧 | 40s | `audio_05_eval_roi.wav` |
-| **Scene6_Outro** | 总结致谢与上线展示 | 6750 - 7200 帧 | 15s | `audio_06_outro.wav` |
+- **画面：** **实拍/图片**：从空镜慢慢推近 Fischer 的波纹屋顶照片，说到 "one photo" 时停住，再叠上真实的风险提示。
+- **屏幕文字：** `Suspected asbestos`，结尾 `Site Visit Copilot`，角落小字 `Fictional test visit`
+- **时间：** 旁白 14.5 秒，停顿 0.8 秒；从第 0 帧开始，共 459 帧
 
----
+### 2. 为什么做 · 0:15.3–0:29.3 · `02_problem`
 
-### [Scene 1] 01_Intro: 行业痛点与核心主张 (The Problem & The Vision)
-- **Remotion 画面**:
-  - `Sequence`: 0 ~ 1050 帧 (35 秒)
-  - 画面左侧：飘落的 48 张未经分类的施工现场照片（模糊的铭牌、波浪瓦、电表箱）。
-  - 画面右侧：复杂的 Reonic 树状多层表单，红色感叹号闪烁：*“Asbestos Corrugated Roof Detected”*, *“Old Screw-Fuse Board”*。
-  - 中央主标题 Spring 动效弹入：**Site Visit Copilot**，副标：*"The model proposes, code decides. Get it right on the first visit."*
-- **Kokoro-TTS 台词 (`audio_01_intro.wav`)**:
-  > *"In residential solar and heat pump installations, installer capacity—not homeowner demand—is the real bottleneck of the clean energy transition. Today, field consultants take dozens of unsorted photos and talk to homeowners, only to spend hours manually copying details into complex Reonic checklists back at the office. Missing an outdated screw-fuse box or an asbestos roof causes expensive installation-day surprises. Meet Site Visit Copilot: the intelligent quality and verification layer between the house and the planning desk."*
+> The energy transition isn't short of customers. It's short of installer time. Every second visit, and every hour spent copying notes into a checklist, is time not spent installing. So we built one thing. Get it right, on the first visit.
 
----
+- **画面：** **Remotion**：照片、备注、清单堆成一摞 → 收成一条线：房子 → 质检 → 规划。
+- **屏幕文字：** `Get it right on the first visit`
+- **时间：** 旁白 13.4 秒，停顿 0.6 秒；从第 459 帧开始，共 420 帧
 
-### [Scene 2] 02_Field: 现场端闭环与即时质检 (Field Experience & Zero Repeat Visits)
-- **Remotion 画面**:
-  - `Sequence`: 1050 ~ 2400 帧 (45 秒)
-  - 模拟 iPhone 16 Pro 框架在屏幕中央轻微浮动（React CSS 3D Transform）。
-  - 手机屏幕内动态展示：
-    1. **拍照即时质检**: 用户拍下一张虚焦的电表箱照片，画面瞬间亮起红色边框提示：“Blur detected”，上方弹出语音气泡，伴随 Gradium TTS 播报音波动画。
-    2. **实时双语字幕流**: 底部波形跳动，展示德语对话现场转录，1.6 秒极速流式转文字并带有英语实时翻译。
-    3. **“离开前自检” 卡片**: 弹出离开确认卡片，高亮提示：“Missing house connection box fuse rating”，工人现场补拍，打勾变绿。
-- **Kokoro-TTS 台词 (`audio_02_field.wav`)**:
-  > *"It starts directly on site. Our mobile app guides field consultants through photo slots with instant blur and exposure detection. Powered by Gradium, spoken instructions guide every capture, while live streaming transcription and translation appear in just 1.6 seconds. Crucially, before the worker leaves the driveway, the Before-You-Leave check verifies all essential equipment angles. If a main fuse photo is missing, it alerts the worker immediately—eliminating the need for a costly second visit."*
+### 3. 语音引导拍照 · 0:29.3–0:43.1 · `03_capture`
 
----
+> It starts in the house, with our iPhone app. Gradium tells you what to capture next. So you look at the house, not at the screen.
 
-### [Scene 3] 03_Arch_Workflow: 架构图与拓扑工作流 (Architecture & Topological Pipeline)
-- **Remotion 画面**:
-  - `Sequence`: 2400 ~ 4200 帧 (60 秒)
-  - **核心重头戏：动态架构拆解动效**！
-  - 画面切换为三栏科技风架构底板（Field Clients -> Multi-Stage Pipeline -> Office & Cloud Ecosystem）：
-    1. **Stage 1 高亮**: 数据流从 48 张照片并发流向 8 个独立的 Gemini 4 Hydrogen 节点，旁边浮现代码徽章：`concurrency: 8, 1 photo/call, SHA-256 cached`。高亮提示：彻底解决 Cross-Image Attribution Bleed。
-    2. **Stage 2 高亮**: 对话转录输入，动态分析气泡将发言拆解为 `Consultant` 与 `Homeowner`，高亮规则代码：“推销不是意愿，必须客户本人确认”。
-    3. **Stage 3 拓扑动态流**: 动态绘制 SVG 拓扑依赖树：前置 Gatekeeper 节点先计算，再由纯 TypeScript 代码根据 Reonic `ConditionalAction` 激活下游区块；最后展示独立检验员 (Verifier) 拦截无证据候选项。
-    4. **冲突裁决演示**: 弹出一张物理照片（置信度 0.95 显示储水水箱）与一句户主发言（“我家是即热式”），系统优雅地打上 `conflict` 标签，附带双向证据链。
-- **Kokoro-TTS 台词 (`audio_03_arch_workflow.wav`)**:
-  > *"Here is how our architecture turns raw multimodal data into verified engineering data: The model proposes, code decides. In Stage 1, we process strictly one photo per call with SHA-256 caching. This completely eliminates cross-photo attribution bleed on opaque filenames. In Stage 2, speaker roles are inferred: a consultant's sales pitch is never logged as the customer's choice without explicit agreement. In Stage 3, our pipeline resolves Reonic's forward-only conditional dependencies topologically. Code determines active checklist blocks, applies deterministic conflict rules, and runs an independent verifier. A photo never hallucinates a signature, and physical evidence always takes precedence over rough spoken guesses."*
+- **画面：** **iPhone 录屏**：打开 Neumann，点 Next photo。旁白说完后**留 7 秒播放 Gradium 的真实提示音**。
+- **屏幕文字：** `Voice: Gradium`
+- **时间：** 旁白 6.8 秒，停顿 7.0 秒；从第 879 帧开始，共 415 帧
 
----
+### 4. 当场检查照片 · 0:43.1–0:54.3 · `04_check`
 
-### [Scene 4] 04_Workbench_Customer: 规划师工作台与客户闭环 (Workbench & Customer Loop)
-- **Remotion 画面**:
-  - `Sequence`: 4200 ~ 5550 帧 (45 秒)
-  - 画面展示 Web 端 Planner Workbench：
-    1. 页面左侧是 Reonic 真实结构 Checklist，右侧是证据看板。
-    2. 鼠标光标平滑移动并点击一个 Quote 证据标签，内置音频播放器立刻跳到第 42 秒精准播放；点击 Photo 标签，右侧平滑放大显示断路器额定电流。
-    3. 规划师点击裁决冲突，界面出现 **Human Override Lock** 动画，提示后续重新分析绝不覆写。
-    4. 点击“请求补充电费单”，弹出手机弹窗：展示户主收到 Vonage 短信，点击免登录链接在手机端即时上传电费单。
-    5. 右下角展示 MCP Server 与 Signed Webhooks 数据无缝推送至下游 ERP。
-- **Kokoro-TTS 台词 (`audio_04_workbench_customer.wav`)**:
-  > *"Back at the desk, the planner opens the Workbench. Every populated item links directly to its source: click a quote to hear the exact sentence; click a badge to inspect the original photo. Planners resolve conflicts with a single click, locking the decision permanently against future re-runs. If a utility bill or signature is missing, the planner triggers a secure Vonage 2FA link. The customer opens a zero-login web page to upload the document. Once approved, the entire verified checklist exports seamlessly via signed Webhooks, REST, or our official MCP server."*
+> Then Gemini checks each photo against the checklist. Glare? Wrong subject? Something missing? You find out while you're still there, not back at the office. And if you get it wrong, one tap undoes it.
 
----
+- **画面：** **iPhone 录屏**：拍一张不合适的照片 → 橙色提示 → **Retake now**，再拍一张，点 **Undo**。AI 检查约需 11 秒，等待部分可以剪短。
+- **屏幕文字：** `Checked by Gemini`，剪短等待时加 `Wait shortened`
+- **时间：** 旁白 10.3 秒，停顿 0.8 秒；从第 1294 帧开始，共 334 帧
 
-### [Scene 5] 05_Eval_ROI: 评测数据、安全与商业回报 (Evaluation, Security & ROI)
-- **Remotion 画面**:
-  - `Sequence`: 5550 ~ 6750 帧 (40 秒)
-  - 画面分为三块动态数据可视化看板：
-    1. **评测基准成绩卡**:
-       - `Checklist Answers`: **51 / 53** (动态计数跳动)
-       - `Photo Slot Allocation`: **31 / 31 (100%)**
-       - `Critical Hazards Recall`: **8 / 8 (100%)**（特别打上石棉瓦、旧电表箱标志）
-       - `Held-Out Speaker Blind Test`: **13 / 13 (100%)**
-    2. **安全合规徽章**: Aikido 0 CVEs，GDPR 隐私脱敏（自动剥除 GPS/EXIF，端到端加密）。
-    3. **商业收益计算器**: 填表时间节省 **75%**（45 分钟 -> 10 分钟），二次上门减少 **60%**，单次查勘综合节省 **€120+**。
-- **Kokoro-TTS 台词 (`audio_05_eval_roi.wav`)**:
-  > *"We validated this rigorously. Running our benchmark suite achieves 51 of 53 checklist answers, 100% photo slot accuracy, and a perfect 8 out of 8 critical hazard recall. On our blind held-out conversation tests, speaker verification scored 13 out of 13. Aikido security scanning confirms zero vulnerabilities from Commit 1, with complete EXIF and GPS stripping. The business impact is immediate: cutting administrative time by 75%, reducing repeat visits by 60%, and saving installers over €120 on every site visit."*
+### 5. 实时文字和翻译 · 0:54.3–1:07.8 · `05_talk`
 
----
+> Once everyone agrees, one tap records the conversation. Words appear as people speak. German becomes English, live. And you can keep taking photos.
 
-### [Scene 6] 06_Outro: 总结与行动呼吁 (Summary & Outro)
-- **Remotion 画面**:
-  - `Sequence`: 6750 ~ 7200 帧 (15 秒)
-  - 核心项目 Logo 居中渐变放大。
-  - 屏幕下方列出技术栈徽标：Google DeepMind (Gemini 4), Gradium, Vonage, ClickHouse, Reonic, Aikido。
-  - 部署地址浮现：`site-visit-660608581196.europe-west3.run.app`。
-  - 强有力的标语淡入：**Site Visit Copilot · Get it right on the first visit.**
-- **Kokoro-TTS 台词 (`audio_06_outro.wav`)**:
-  > *"By combining deterministic code guards with Gemini 4 multimodal intelligence, Site Visit Copilot unblocks the true bottleneck of clean energy deployment. Fully tested and deployed live on Google Cloud. Thank you!"*
+- **画面：** **iPhone 录屏**：打开 Everyone has agreed → Start recording → 用德语说："Wir möchten einen Batteriespeicher, aber keine Wallbox." 等原文和译文出现，再回去拍照。旁白后留 4.5 秒。
+- **屏幕文字：** `German → English, live`
+- **时间：** 旁白 9.0 秒，停顿 4.5 秒；从第 1628 帧开始，共 405 帧
 
----
+### 6. 离开前检查 · 1:07.8–1:16.1 · `06_leave`
 
-## 3. Kokoro-TTS 批量生成脚本与 Remotion 对齐工具
+> Before you leave, the app compares everything, and shows what's still missing. A second trip can become one more photo.
 
-我们为视频自动化渲染准备了一套极简的 Python 脚本，使用 Kokoro 生成所有场景的高清音频，并输出每个音频的帧长度（供 Remotion `Sequence` 动态绑定）：
+- **画面：** **iPhone 录屏**：Check and finish → Before you leave，给缺失项一个特写。
+- **屏幕文字：** `Still missing`
+- **时间：** 旁白 6.8 秒，停顿 1.5 秒；从第 2033 帧开始，共 249 帧
 
-### 3.1 TTS 生成脚本 (`scripts/generate_voiceover.py`)
+### 7. 清单自动填写 · 1:16.1–1:31.8 · `07_fills`
 
-```python
-#!/usr/bin/env python3
-"""
-Generate voiceovers for Site Visit Copilot pitch video using Kokoro-TTS.
-Outputs .wav audio files and an audio_manifest.json with exact frame durations (at 30fps).
-"""
-import os
-import json
-import soundfile as sf
-from kokoro import KPipeline
+> Back at the office, the checklist has filled itself. Photos are in their slots, and answers come with evidence. Don't trust the A.I.? Good. Click a sentence, and hear it for yourself.
 
-# Scenes and scripts
-SCENES = [
-    {
-        "id": "Scene1_Intro",
-        "file": "audio_01_intro.wav",
-        "text": "In residential solar and heat pump installations, installer capacity—not homeowner demand—is the real bottleneck of the clean energy transition. Today, field consultants take dozens of unsorted photos and talk to homeowners, only to spend hours manually copying details into complex Reonic checklists back at the office. Missing an outdated screw-fuse box or an asbestos roof causes expensive installation-day surprises. Meet Site Visit Copilot: the intelligent quality and verification layer between the house and the planning desk."
-    },
-    {
-        "id": "Scene2_Field",
-        "file": "audio_02_field.wav",
-        "text": "It starts directly on site. Our mobile app guides field consultants through photo slots with instant blur and exposure detection. Powered by Gradium, spoken instructions guide every capture, while live streaming transcription and translation appear in just 1.6 seconds. Crucially, before the worker leaves the driveway, the Before-You-Leave check verifies all essential equipment angles. If a main fuse photo is missing, it alerts the worker immediately—eliminating the need for a costly second visit."
-    },
-    {
-        "id": "Scene3_Arch",
-        "file": "audio_03_arch_workflow.wav",
-        "text": "Here is how our architecture turns raw multimodal data into verified engineering data: The model proposes, code decides. In Stage 1, we process strictly one photo per call with SHA-256 caching. This completely eliminates cross-photo attribution bleed on opaque filenames. In Stage 2, speaker roles are inferred: a consultant's sales pitch is never logged as the customer's choice without explicit agreement. In Stage 3, our pipeline resolves Reonic's forward-only conditional dependencies topologically. Code determines active checklist blocks, applies deterministic conflict rules, and runs an independent verifier. A photo never hallucinates a signature, and physical evidence always takes precedence over rough spoken guesses."
-    },
-    {
-        "id": "Scene4_Workbench",
-        "file": "audio_04_workbench_customer.wav",
-        "text": "Back at the desk, the planner opens the Workbench. Every populated item links directly to its source: click a quote to hear the exact sentence; click a badge to inspect the original photo. Planners resolve conflicts with a single click, locking the decision permanently against future re-runs. If a utility bill or signature is missing, the planner triggers a secure Vonage 2FA link. The customer opens a zero-login web page to upload the document. Once approved, the entire verified checklist exports seamlessly via signed Webhooks, REST, or our official MCP server."
-    },
-    {
-        "id": "Scene5_Benchmark",
-        "file": "audio_05_eval_roi.wav",
-        "text": "We validated this rigorously. Running our benchmark suite achieves 51 of 53 checklist answers, 100% photo slot accuracy, and a perfect 8 out of 8 critical hazard recall. On our blind held-out conversation tests, speaker verification scored 13 out of 13. Aikido security scanning confirms zero vulnerabilities from Commit 1, with complete EXIF and GPS stripping. The business impact is immediate: cutting administrative time by 75%, reducing repeat visits by 60%, and saving installers over €120 on every site visit."
-    },
-    {
-        "id": "Scene6_Outro",
-        "file": "audio_06_outro.wav",
-        "text": "By combining deterministic code guards with Gemini 4 multimodal intelligence, Site Visit Copilot unblocks the true bottleneck of clean energy deployment. Fully tested and deployed live on Google Cloud. Thank you!"
-    }
-]
+- **画面：** **网页录屏**：打开 Becker，快速翻过几个已填好的部分 → Recordings → 点一句话。旁白后**留 6 秒播放录音原声**。
+- **屏幕文字：** `Answer → evidence`
+- **时间：** 旁白 9.8 秒，停顿 6.0 秒；从第 2282 帧开始，共 472 帧
 
-def main():
-    out_dir = os.path.abspath("out/video_assets/audio")
-    os.makedirs(out_dir, exist_ok=True)
-    
-    # Initialize Kokoro Pipeline for American English (af_heart or af_bella)
-    pipeline = KPipeline(lang_code='a')
-    voice = 'af_heart'
-    fps = 30
-    
-    manifest = {}
-    total_frames = 0
-    
-    print(f"Generating Kokoro TTS audio into {out_dir} ...")
-    for scene in SCENES:
-        out_path = os.path.join(out_dir, scene["file"])
-        generator = pipeline(scene["text"], voice=voice, speed=1.05, split_pattern=r'\n+')
-        
-        all_audio = []
-        for _, _, audio in generator:
-            all_audio.append(audio)
-            
-        import numpy as np
-        combined = np.concatenate(all_audio)
-        sample_rate = 24000
-        sf.write(out_path, combined, sample_rate)
-        
-        duration_sec = len(combined) / sample_rate
-        # Extra padding frames for smooth transition
-        padding_frames = 15
-        frames = int(round(duration_sec * fps)) + padding_frames
-        
-        manifest[scene["id"]] = {
-            "file": scene["file"],
-            "durationSec": round(duration_sec, 2),
-            "frames": frames,
-            "startFrame": total_frames
-        }
-        total_frames += frames
-        print(f"[{scene['id']}] Generated: {duration_sec:.2f}s -> {frames} frames")
-        
-    manifest["totalFrames"] = total_frames
-    manifest["totalDurationSec"] = round(total_frames / fps, 2)
-    
-    manifest_path = os.path.join(out_dir, "manifest.json")
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2)
-        
-    print(f"\nManifest saved to {manifest_path}")
-    print(f"Total Video Length: {manifest['totalDurationSec']}s ({total_frames} frames @ 30fps)")
+### 8. 什么资料都能放 · 1:31.8–1:46.5 · `07b_materials`
 
-if __name__ == "__main__":
-    main()
+> And nobody has to prepare special files. Drop in a bill, a P.D.F., an email, or a recording. Gemini reads it, and works out what it is. In one test email, we hid a fake instruction to change the main fuse. It never reached the evidence.
+
+- **画面：** **网页录屏**：打开 Materials，拖入测试账单和邮件；邮件里藏的指令用红框标出，再显示系统提取的文字。
+- **屏幕文字：** `Hidden instruction: ignored`，小字 `Test email`
+- **时间：** 旁白 13.5 秒，停顿 1.2 秒；从第 2754 帧开始，共 441 帧
+
+### 9. 没人提到的两个风险 · 1:46.5–2:03.1 · `08_risk`
+
+> This is our Fischer test visit. The family says they don't have an electric car. The consultant says: I'll put a wallbox in anyway. But look at this photo. There's already a wallbox in the garage. And this one shows the suspected asbestos roof. Nobody mentioned either of them. Gemini caught both.
+
+- **画面：** **网页录屏**：Fischer → Risks。先放充电桩照片，再放石棉照片；每说到一个就切换过去。
+- **屏幕文字：** `Never mentioned in the conversation`
+- **时间：** 旁白 15.7 秒，停顿 1.0 秒；从第 3195 帧开始，共 499 帧
+
+### 10. 推销不等于需求 · 2:03.1–2:15.8 · `09_wish`
+
+> And that wallbox offer? It's a sales pitch, not a customer's wish. So our code doesn't record it as one. The customer has to say it, or clearly agree. Your A.I. should never put words in your customer's mouth.
+
+- **画面：** **Remotion**：左边逐句出现真实对话 "We don't have an electric car." / "Maybe. Not right now." / "I'll put a wallbox in anyway."；右边显示检查结果。**这是示意图**，别做成产品界面的样子。
+- **屏幕文字：** `Customer agreed? No` → `Not recorded as a wish`
+- **时间：** 旁白 11.7 秒，停顿 1.0 秒；从第 3694 帧开始，共 380 帧
+
+### 11. 实测优先 · 2:15.8–2:29.8 · `09b_measure`
+
+> And when numbers don't match? In our Hoffmann test visit, the homeowner guesses: six metres to the neighbour, at least. The consultant measures three metres sixty. Our system uses the measurement, because a guess shouldn't decide where a heat pump goes.
+
+- **画面：** **网页录屏**：Hoffmann → 到邻居的距离，展开原话。
+- **屏幕文字：** `Guess: 6 m` → `Measured: 3.60 m`
+- **时间：** 旁白 12.8 秒，停顿 1.2 秒；从第 4074 帧开始，共 420 帧
+
+### 12. 人来决定 · 2:29.8–2:47.8 · `10_decide`
+
+> When the evidence isn't enough, the A.I. doesn't guess. It asks a person. The planner decides, and the checklist updates. A new analysis can't overwrite that decision. And if new evidence points to a different choice, the planner gets an alert.
+
+- **画面：** **网页录屏**：Becker → Apply for a meter? → 选答案 → Save answer → 显示 **Set by you**，等重新分析完成。旁白后留 5 秒，**要拍到清单更新**；剪短等待时加字幕。
+- **屏幕文字：** `Planner decides` → `Checklist updated`
+- **时间：** 旁白 13.0 秒，停顿 5.0 秒；从第 4494 帧开始，共 540 帧
+
+### 13. 请客户补充 · 2:47.8–3:03.1 · `11_customer`
+
+> Still missing something the customer can safely show? Don't send a van. Send a link. Vonage texts them a code, and they add a photo or an answer on their own phone. No app. No account. And it goes straight into the next analysis.
+
+- **画面：** **网页 + 手机录屏**：选一张客户能安全拍的照片（不要选屋顶或电表箱）→ Ask for this → Customer → 生成链接 → 手机输入验证码 → 上传。**短信里只有验证码**，链接由规划员发。**遮住电话号码和链接。**
+- **屏幕文字：** `Link + SMS code`，`No app. No account.`
+- **时间：** 旁白 12.3 秒，停顿 3.0 秒；从第 5034 帧开始，共 460 帧
+
+### 14. 技术核心 · 3:03.1–3:25.3 · `12_pipeline`
+
+> This isn't one giant prompt. Gemini four Hydrogen reads each photo separately, so findings stay with the right photo. It also reads documents, and tells speakers apart. Then our code takes over. It checks every quote against the transcript, follows the checklist's conditions, and applies our rules. For every choice it fills in, a second A.I. check can reject the answer, but never change it. The model proposes. Code decides.
+
+- **画面：** **Remotion**（21 秒，分 4 步出现）：逐张看照片 → 读对话和单据、区分说话人 → 代码规则 → 第二次检查。最后全屏显示核心主张。
+- **屏幕文字：** `1 photo = 1 call`、`Quote checked`、`Can reject, never change`，`The model proposes. Code decides.`
+- **时间：** 旁白 21.1 秒，停顿 1.0 秒；从第 5494 帧开始，共 664 帧
+
+### 15. 测试结果 · 3:25.3–3:42.3 · `13_proof`
+
+> Does it work? On our three development visits, it got fifty-one of fifty-three answers, all thirty-one photo slots, and all eight expected risks. Then came the harder test: two new conversations, with the expected answers saved before the model ever saw them. First run? Thirteen out of thirteen.
+
+- **画面：** **Remotion**：三个数字依次出现，再切到 GitHub 上的提交 `f571bf5`，最后突出 13/13。
+- **屏幕文字：** `51/53 · 31/31 · 8/8`，**必须加 `Development visits, also used for tuning`**；`13/13 first run`，小字 `2 written conversations`
+- **时间：** 旁白 16.0 秒，停顿 1.0 秒；从第 6158 帧开始，共 511 帧
+
+### 16. 哪里还会错 · 3:42.3–3:54.2 · `14_limits`
+
+> And we know where it still fails. It called a terraced house a single-family home. That's our one wrong fill, and it's right there on our Quality page. If an A.I. never shows you its mistakes, why would you trust it?
+
+- **画面：** **网页录屏**：Quality 页面，给 Property type 的错误一个特写。
+- **屏幕文字：** `1 wrong fill. Shown, not hidden.`
+- **时间：** 旁白 11.1 秒，停顿 0.8 秒；从第 6669 帧开始，共 357 帧
+
+### 17. 连接其他系统 · 3:54.2–4:16.0 · `15_connect`
+
+> It's built to connect. Business software can create visits, and receive approved checklists with their evidence. Through M.C.P., an A.I. assistant can ask: which projects aren't ready, and why? It can draft the next step, but only a person can send it. ClickHouse tracks the pipeline. Tavily looks up the rules behind a risk. And an Aikido scan sent us back into our code, where we found and fixed a real gap between companies.
+
+- **画面：** **网页录屏**：MCP 助手回答问题 → Fischer 页面出现草稿 → Quality 的 ClickHouse 数据 → 风险旁的规则查询 → Aikido 报告。
+- **屏幕文字：** `REST · Signed webhooks · MCP`，小字 `Standard interfaces. Not yet connected to Reonic.`
+- **时间：** 旁白 20.8 秒，停顿 1.0 秒；从第 7026 帧开始，共 655 帧
+
+### 18. 隐私 · 4:16.0–4:31.5 · `15b_privacy`
+
+> These are people's homes, so privacy comes first. The app won't record a conversation until you confirm that everyone agrees. Delete a recording, and the current results go with it. The server won't take it back. And planners can protect their account with a Vonage code.
+
+- **画面：** **iPhone + 网页录屏**：没确认同意时 Start recording 是灰色的 → Materials 里的删除按钮 → 输入登录验证码的页面（遮住号码）。
+- **屏幕文字：** `Agreement first`
+- **时间：** 旁白 14.4 秒，停顿 1.0 秒；从第 7681 帧开始，共 464 帧
+
+### 19. 能省多少时间 · 4:31.5–4:42.9 · `16_value`
+
+> Now do the math. Save just thirty minutes per visit, at twenty visits a week, and you get ten hours back. Every week. That's more than a full working day, before you count a single avoided trip.
+
+- **画面：** **Remotion**：30 min × 20 visits = 10 hours，数字依次出现。
+- **屏幕文字：** `10 hours back, every week`，**必须加 `Example calculation`**
+- **时间：** 旁白 10.6 秒，停顿 0.8 秒；从第 8145 帧开始，共 341 帧
+
+### 20. 收尾 · 4:42.9–4:53.8 · `17_close`
+
+> This isn't a mock-up. It's a native iPhone app, with a live cloud service and public code. Site Visit Copilot. Get it right, on the first visit.
+
+- **画面：** **快速切换**：手机、网页、GitHub、线上地址，最后停在项目名。旁白后留 2.5 秒。
+- **屏幕文字：** `Built with Gemini · Gradium · Vonage · ClickHouse · Tavily`，`Security: Aikido`，`Get it right on the first visit`
+- **时间：** 旁白 8.5 秒，停顿 2.5 秒；从第 8486 帧开始，共 329 帧
+
+## 短版 1:59.2
+
+从完整版里选这些片段，直接用 `voiceover-2min-loud.wav` 和 `captions-2min.srt`：
+
+| 开始 | 片段 | 内容 |
+|---|---|---|
+| 0:00.0 | `01_hook` | 开场：石棉 |
+| 0:15.3 | `03_capture` | 语音引导拍照 |
+| 0:23.1 | `06_leave` | 离开前检查 |
+| 0:30.5 | `07_fills` | 清单自动填写 |
+| 0:41.3 | `08_risk` | 没人提到的两个风险 |
+| 0:57.9 | `09_wish` | 推销不等于需求 |
+| 1:10.6 | `12_pipeline` | 技术核心 |
+| 1:32.7 | `13_proof` | 测试结果 |
+| 1:49.7 | `17_close` | 收尾 |
+
+第 13 段的 `Development visits, also used for tuning` 在短版里**也要保留**。短版旁白没有讲到那 1 处错误，屏幕上要加 `1 wrong fill`。
+
+## 配音和字幕
+
+```bash
+# 在装好 Kokoro 的 Python 环境里运行
+python video/narrate.py
+ffmpeg -y -i out/video/voiceover-5min.wav -af "loudnorm=I=-16:TP=-1.5:LRA=7" -ar 48000 out/video/voiceover-5min-loud.wav
+ffmpeg -y -i out/video/voiceover-2min.wav -af "loudnorm=I=-16:TP=-1.5:LRA=7" -ar 48000 out/video/voiceover-2min-loud.wav
 ```
 
----
+`out/video/` 里有：
+- `voiceover-5min-loud.wav`、`voiceover-2min-loud.wav`：剪辑时用的完整配音
+- `voice/*.wav`：每段单独的配音
+- `captions-5min.srt`、`captions-2min.srt`：字幕
+- `timing.json`：每段的开始帧和帧数，Remotion 可以直接读取
 
-## 4. Remotion 项目结构与代码示例
+改完旁白要重新生成，只有改过的段落会重新配音。**改完后要看总时长，也要更新这份脚本里的时间。**背景音乐要比旁白轻很多（约低 20 dB），播放 App 原声时关掉。
 
-在工程中创建 `video/` 目录即可通过 Remotion 实时预览与渲染：
+## 录制前检查
 
-```
-video/
-  ├── src/
-  │    ├── Root.tsx               # Remotion Composition 根入口
-  │    ├── Video.tsx              # 主时间轴与 Sequence 编排
-  │    ├── components/
-  │    │    ├── ArchitectureDiagram.tsx  # 动态架构组件（三栏卡片与动态数据光效）
-  │    │    ├── WorkflowTree.tsx         # 拓扑分支决策图动效
-  │    │    ├── PhoneMockup.tsx          # 现场 App 界面浮动展示
-  │    │    ├── WorkbenchPreview.tsx     # Web 工作台界面与音频波形
-  │    │    └── StatsCounter.tsx         # 评测成绩与数字跳动效果
-  │    └── scenes/
-  │         ├── Scene1Intro.tsx
-  │         ├── Scene2Field.tsx
-  │         ├── Scene3Arch.tsx
-  │         ├── Scene4Workbench.tsx
-  │         ├── Scene5Benchmark.tsx
-  │         └── Scene6Outro.tsx
-  ├── package.json
-  └── remotion.config.ts
-```
+- [ ] 登录网页后再开始录，**不要录到验证码、恢复码、密码、令牌、完整链接、电话号码或邮箱**。
+- [ ] 打开一次 **Quality** 页面，提前唤醒 ClickHouse。
+- [ ] 在 Becker 和 Fischer 上点 **Analyse again**，等分析完成。**确认 Fischer 仍然显示石棉和现有充电桩**，再录第 8 段。
+- [ ] Hoffmann 默认还在现场阶段。先在手机上运行 **Check and finish**，确认**显示小于 5 米，原话里有 3.60 米**，再录第 11 段（`09b_measure`）。
+- [ ] 确认 Becker 的 **Apply for a meter?** 还没决定。如果系统已经填好，就换一个待决定的问题。
+- [ ] 账单和邮件**只用测试文件，不要上传真实资料**，并提前试一遍邮件。
+- [ ] 用真实短信把客户流程走一遍。**还没测通就不要假装拍到了**，画面上标 `Simulated text message`，或用模拟短信的录屏。
+- [ ] 录音前征得在场所有人同意。**同一时间只用一台手机录音**，因为 Gradium 最多允许 3 个实时连接，一次录音要用 2 个。
+- [ ] iPhone 打开勿扰模式。录屏时如果没录到提示音，就把声音单独录下来，不要换成 Kokoro 的配音。
+- [ ] MCP 画面要录真实连接和真实回答；来不及连接助手，就录 Settings 和草稿，不要做一个假的聊天窗口。
+- [ ] **Aikido 只放最后一次扫描的真实结果**，不裁掉剩余的问题。
 
-### 核心 `Video.tsx` 动态时间轴编排逻辑
-```tsx
-import { Composition, Sequence, Audio, staticFile } from 'remotion';
-import manifest from '../out/video_assets/audio/manifest.json';
-import { Scene1Intro } from './scenes/Scene1Intro';
-import { Scene2Field } from './scenes/Scene2Field';
-import { Scene3Arch } from './scenes/Scene3Arch';
-import { Scene4Workbench } from './scenes/Scene4Workbench';
-import { Scene5Benchmark } from './scenes/Scene5Benchmark';
-import { Scene6Outro } from './scenes/Scene6Outro';
+## 成片前检查
 
-export const MainPitchVideo = () => {
-  return (
-    <div style={{ flex: 1, backgroundColor: '#090d16', color: '#f8fafc', fontFamily: 'Inter, sans-serif' }}>
-      {/* 场景 1: 痛点与引入 */}
-      <Sequence from={manifest.Scene1_Intro.startFrame} durationInFrames={manifest.Scene1_Intro.frames}>
-        <Scene1Intro />
-        <Audio src={staticFile(`audio/${manifest.Scene1_Intro.file}`)} />
-      </Sequence>
+- [ ] 总时长不超过 5:00，短版不超过 2:00。
+- [ ] 画面和旁白说的是同一件事；剪短等待时间时，屏幕上有说明。
+- [ ] `tuning`、`Example calculation`、`Not yet connected to Reonic` 等说明在手机上也能看清。
+- [ ] 从头到尾听一遍，留意 Gradium、Vonage、Tavily、ClickHouse 和 Aikido 的发音。
 
-      {/* 场景 2: 现场端闭环 */}
-      <Sequence from={manifest.Scene2_Field.startFrame} durationInFrames={manifest.Scene2_Field.frames}>
-        <Scene2Field />
-        <Audio src={staticFile(`audio/${manifest.Scene2_Field.file}`)} />
-      </Sequence>
+## 不能这样说
 
-      {/* 场景 3: 架构图与工作流 */}
-      <Sequence from={manifest.Scene3_Arch.startFrame} durationInFrames={manifest.Scene3_Arch.frames}>
-        <Scene3Arch />
-        <Audio src={staticFile(`audio/${manifest.Scene3_Arch.file}`)} />
-      </Sequence>
+| 不要说 | 原因 | 换成 |
+|---|---|---|
+| 节省 75% 时间、返工减少 60%、每次省 €120，或引用"行业调研" | 没有测过，也没有来源 | `Save just 30 minutes…`，并标明是**示例计算** |
+| 0 漏洞、0 CVE、从第一次提交起就没有漏洞 | Aikido 扫描查出过问题 | 扫描让我们重新检查代码，**找到并修好了一个真实问题** |
+| 已接入 Reonic，或导出到 Reonic | 还没有接入 | 通过标准接口连接业务系统 |
+| 准确率 96%、100% 识别风险 | 这 3 个访问也用来调优过 | `On our three development visits…` |
+| 端到端加密、官方 MCP 服务器 | 不是端到端加密；我们只是用了官方 SDK | 传输时加密；MCP 服务器是自己做的 |
+| Vonage 把链接发给客户；客户可以签字 | 短信里只有验证码；没有签字功能 | 规划员发链接，Vonage 发验证码 |
+| 照片总是优先于口头说法 | 现场实测可以优先于照片，不确定时由人决定 | 规则会比较证据，再由人决定 |
+| ROI 看板；新增照片只要 2 秒 | 没有这个看板；测到的检查时间约 11 秒 | 展示真实的 ClickHouse 数据 |
+| 翻译只要 1.6 秒 | 1.6 秒是第一批**原文**出现的时间；翻译按句显示，更慢 | `Words appear as people speak` |
 
-      {/* 场景 4: 规划师工作台与客户闭环 */}
-      <Sequence from={manifest.Scene4_Workbench.startFrame} durationInFrames={manifest.Scene4_Workbench.frames}>
-        <Scene4Workbench />
-        <Audio src={staticFile(`audio/${manifest.Scene4_Workbench.file}`)} />
-      </Sequence>
+## 评委可能会问
 
-      {/* 场景 5: 评测基准、安全与 ROI */}
-      <Sequence from={manifest.Scene5_Benchmark.startFrame} durationInFrames={manifest.Scene5_Benchmark.frames}>
-        <Scene5Benchmark />
-        <Audio src={staticFile(`audio/${manifest.Scene5_Benchmark.file}`)} />
-      </Sequence>
+**为什么不把所有照片和对话放进一个提示词？**
+一次只看一张照片，发现的问题就一定对应这张照片。对话、规则和最后的复核也分开做，所以每个结果都能单独检查。
 
-      {/* 场景 6: 结尾致谢 */}
-      <Sequence from={manifest.Scene6_Outro.startFrame} durationInFrames={manifest.Scene6_Outro.frames}>
-        <Scene6Outro />
-        <Audio src={staticFile(`audio/${manifest.Scene6_Outro.file}`)} />
-      </Sequence>
-    </div>
-  );
-};
-```
+**顾问建议装充电桩，怎么避免写成客户需求？**
+模型要指出客户在哪句话里表态，代码再核对这句话是不是客户本人说的。没有明确同意，就标成 "proposed, not confirmed"。顾问的单人语音备注可以转述客户的决定，但会标明来自顾问。**说话人角色仍由模型判断，也可能出错**，所以代码会忽略它不太确定的判断，规划员也可以点开原话核对。
 
----
+**51/53 是准确率吗？**
+不是。这 3 个访问也用来调优过，所以这是回归测试。两段新对话在模型看到之前就提交了预期答案，首次运行 13/13；之后我们改了规则，再跑就不算盲测了。**两段对话很少，还要用真实访问继续测试。**
 
-## 5. 总结优势
+**怎么知道真的能省时间？**
+现在还不能证明。"30 分钟 × 每周 20 次"是示例计算。下一步会和安装公司一起测量填清单的时间和二次上门的次数。
 
-使用 **Remotion + Kokoro-TTS** 制作黑客松 Pitch 视频具有极其碾压的优势：
-1. **代码即视频 (Video as Code)**：所有 UI 动效、架构图连线、评测数据均直接引用工程内部真实代码与 JSON 结构，像素级真实，毫无廉价 PPT 剪辑感。
-2. **音画毫秒级自适应 (Audio-Driven Keyframing)**：通过 Python 生成脚本输出的 `manifest.json`，Remotion 每个场景的切换完全由 Kokoro 配音的实际朗读时长自动决定，完美对齐卡点。
-3. **极速迭代与渲染**：修改文本脚本后，仅需 10 秒即可重新生成音频并重新渲染视频，避免传统剪辑软件中繁重的人工音视频对齐工作。
+**MCP 能自己批准或联系客户吗？**
+不能。每家公司使用单独的令牌，只能查看信息和起草请求，必须由规划员发送。现在用的是可以随时撤销的令牌，正式版应改用 OAuth 2.1。
+
+**怎么接入 Reonic？**
+我们已经使用 Reonic 的清单格式和 ID。下一步是拿到 API 的测试权限，确认能不能写入清单答案和照片。
+
+**录音合法吗？**
+App 要求先确认所有人同意，服务器也会拒绝没有确认的对话录音。正式使用前还需要律师审核。

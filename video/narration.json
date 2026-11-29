@@ -1,0 +1,119 @@
+{
+  "voice": "am_liam",
+  "speed": 1.0,
+  "segments": [
+    {
+      "id": "01_hook",
+      "hold": 0.8,
+      "cut2": true,
+      "text": "Imagine an installation crew arriving at a house, and having to stop. There may be asbestos on the garage roof. During the visit, nobody said a word about it. But the warning was there all along, in one photo. Site Visit Copilot finds it, before the crew is booked."
+    },
+    {
+      "id": "02_problem",
+      "hold": 0.6,
+      "text": "The energy transition isn't short of customers. It's short of installer time. Every second visit, and every hour spent copying notes into a checklist, is time not spent installing. So we built one thing. Get it right, on the first visit."
+    },
+    {
+      "id": "03_capture",
+      "hold": 7.0,
+      "cut2": true,
+      "cut2hold": 1.0,
+      "text": "It starts in the house, with our iPhone app. [Gradium](/ɡɹˈAdiəm/) tells you what to capture next. So you look at the house, not at the screen."
+    },
+    {
+      "id": "04_check",
+      "hold": 0.8,
+      "text": "Then Gemini checks each photo against the checklist. Glare? Wrong subject? Something missing? You find out while you're still there, not back at the office. And if you get it wrong, one tap undoes it."
+    },
+    {
+      "id": "05_talk",
+      "hold": 4.5,
+      "text": "Once everyone agrees, one tap records the conversation. Words appear as people speak. German becomes English, live. And you can keep taking photos."
+    },
+    {
+      "id": "06_leave",
+      "hold": 1.5,
+      "cut2": true,
+      "text": "Before you leave, the app compares everything, and shows what's still missing. A second trip can become one more photo.",
+      "cut2hold": 0.6
+    },
+    {
+      "id": "07_fills",
+      "hold": 6.0,
+      "cut2": true,
+      "cut2hold": 1.0,
+      "text": "Back at the office, the checklist has filled itself. Photos are in their slots, and answers come with evidence. Don't trust the A.I.? Good. Click a sentence, and hear it for yourself."
+    },
+    {
+      "id": "07b_materials",
+      "hold": 1.2,
+      "text": "And nobody has to prepare special files. Drop in a bill, a P.D.F., an email, or a recording. Gemini reads it, and works out what it is. In one test email, we hid a fake instruction to change the main fuse. It never reached the evidence."
+    },
+    {
+      "id": "08_risk",
+      "hold": 1.0,
+      "cut2": true,
+      "text": "This is our Fischer test visit. The family says they don't have an electric car. The consultant says: I'll put a wallbox in anyway. But look at this photo. There's already a wallbox in the garage. And this one shows the suspected asbestos roof. Nobody mentioned either of them. Gemini caught both."
+    },
+    {
+      "id": "09_wish",
+      "hold": 1.0,
+      "cut2": true,
+      "text": "And that wallbox offer? It's a sales pitch, not a customer's wish. So our code doesn't record it as one. The customer has to say it, or clearly agree. Your A.I. should never put words in your customer's mouth."
+    },
+    {
+      "id": "09b_measure",
+      "hold": 1.2,
+      "text": "And when numbers don't match? In our Hoffmann test visit, the homeowner guesses: six metres to the neighbour, at least. The consultant measures three metres sixty. Our system uses the measurement, because a guess shouldn't decide where a heat pump goes."
+    },
+    {
+      "id": "10_decide",
+      "hold": 5.0,
+      "text": "When the evidence isn't enough, the A.I. doesn't guess. It asks a person. The planner decides, and the checklist updates. A new analysis can't overwrite that decision. And if new evidence points to a different choice, the planner gets an alert."
+    },
+    {
+      "id": "11_customer",
+      "hold": 3.0,
+      "text": "Still missing something the customer can safely show? Don't send a van. Send a link. [Vonage](/vˈɑnɪʤ/) texts them a code, and they add a photo or an answer on their own phone. No app. No account. And it goes straight into the next analysis."
+    },
+    {
+      "id": "12_pipeline",
+      "hold": 1.0,
+      "cut2": true,
+      "text": "This isn't one giant prompt. Gemini four Hydrogen reads each photo separately, so findings stay with the right photo. It also reads documents, and tells speakers apart. Then our code takes over. It checks every quote against the transcript, follows the checklist's conditions, and applies our rules. For every choice it fills in, a second A.I. check can reject the answer, but never change it. The model proposes. Code decides."
+    },
+    {
+      "id": "13_proof",
+      "hold": 1.0,
+      "cut2": true,
+      "text": "Does it work? On our three development visits, it got fifty-one of fifty-three answers, all thirty-one photo slots, and all eight expected risks. Then came the harder test: two new conversations, with the expected answers saved before the model ever saw them. First run? Thirteen out of thirteen."
+    },
+    {
+      "id": "14_limits",
+      "hold": 0.8,
+      "text": "And we know where it still fails. It called a terraced house a single-family home. That's our one wrong fill, and it's right there on our Quality page. If an A.I. never shows you its mistakes, why would you trust it?"
+    },
+    {
+      "id": "15_connect",
+      "hold": 1.0,
+      "text": "It's built to connect. Business software can create visits, and receive approved checklists with their evidence. Through M.C.P., an A.I. assistant can ask: which projects aren't ready, and why? It can draft the next step, but only a person can send it. [ClickHouse](/klˈɪkhWs/) tracks the pipeline. [Tavily](/tˈævəli/) looks up the rules behind a risk. And an [Aikido](/IkˈidO/) scan sent us back into our code, where we found and fixed a real gap between companies."
+    },
+    {
+      "id": "15b_privacy",
+      "hold": 1.0,
+      "text": "These are people's homes, so privacy comes first. The app won't record a conversation until you confirm that everyone agrees. Delete a recording, and the current results go with it. The server won't take it back. And planners can protect their account with a [Vonage](/vˈɑnɪʤ/) code."
+    },
+    {
+      "id": "16_value",
+      "hold": 0.8,
+      "text": "Now do the math. Save just thirty minutes per visit, at twenty visits a week, and you get ten hours back. Every week. That's more than a full working day, before you count a single avoided trip."
+    },
+    {
+      "id": "17_close",
+      "hold": 2.5,
+      "cut2": true,
+      "text": "This isn't a mock-up. It's a native iPhone app, with a live cloud service and public code. Site Visit Copilot. Get it right, on the first visit.",
+      "cut2hold": 1.0
+    }
+  ]
+}
