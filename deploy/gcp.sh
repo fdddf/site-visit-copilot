@@ -4,6 +4,10 @@
 #   PROJECT=my-project ADMIN_EMAIL=me@company.com ./deploy/gcp.sh
 #
 # This creates billable resources: the database and one always-on instance cost money until you delete them.
+# If you may not change the project's IAM policy (common in lab projects), set SERVICE_ACCOUNT to an existing account
+# that can connect to Cloud SQL, such as PROJECT_NUMBER-compute@developer.gserviceaccount.com. That default account
+# often has the broad Editor role, so use it for demos only.
+#
 # It can be run again to deploy a new version. Existing secrets are kept, unless UPDATE_SECRETS=1 copies .env again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,7 +17,7 @@ cd "$(dirname "$0")/.."
 REGION="${REGION:-europe-west3}"
 NAME=site-visit
 BUCKET="${PROJECT}-${NAME}-files"
-ACCOUNT="${NAME}-app@${PROJECT}.iam.gserviceaccount.com"
+ACCOUNT="${SERVICE_ACCOUNT:-${NAME}-app@${PROJECT}.iam.gserviceaccount.com}"
 INSTANCE="${PROJECT}:${REGION}:${NAME}-db"
 g() { gcloud --project "$PROJECT" --quiet "$@"; }
 
@@ -23,9 +27,11 @@ read -r -p "Create or update billable resources in project '$PROJECT' ($REGION)?
 g services enable run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com storage.googleapis.com \
   cloudbuild.googleapis.com artifactregistry.googleapis.com
 
-# The app's own identity. It may only reach its database, its bucket and its own secrets.
-g iam service-accounts describe "$ACCOUNT" >/dev/null 2>&1 || g iam service-accounts create "${NAME}-app"
-g projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$ACCOUNT" --role roles/cloudsql.client --condition None >/dev/null
+if [[ -z "${SERVICE_ACCOUNT:-}" ]]; then
+  # The app's own identity. It may only reach its database, its bucket and its own secrets.
+  g iam service-accounts describe "$ACCOUNT" >/dev/null 2>&1 || g iam service-accounts create "${NAME}-app"
+  g projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$ACCOUNT" --role roles/cloudsql.client --condition None >/dev/null
+fi
 
 if ! g storage buckets describe "gs://$BUCKET" >/dev/null 2>&1; then
   g storage buckets create "gs://$BUCKET" --location "$REGION" --uniform-bucket-level-access --public-access-prevention

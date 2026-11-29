@@ -1,5 +1,6 @@
 import AVFoundation
 import Observation
+import OSLog
 import SwiftUI
 
 @Observable
@@ -13,10 +14,12 @@ final class Recorder {
     @ObservationIgnored private let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
 
     func start() async {
+        error = nil
         guard await AVAudioApplication.requestRecordPermission() else { return phase = .denied }
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .spokenAudio)
+            // .spokenAudio is for playback only: combined with .record, iOS refuses it with error -50.
+            try session.setCategory(.record, mode: .default)
             try session.setActive(true)
             // The speech service takes 16-bit mono WAV, so nothing has to be converted later.
             let recorder = try AVAudioRecorder(url: url, settings: [
@@ -34,6 +37,8 @@ final class Recorder {
                 try? await Task.sleep(for: .milliseconds(200))
             }
         } catch {
+            Logger(subsystem: "com.mzjpg.sitevisit", category: "recorder").error("Recording failed to start: \(error)")
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             self.error = String(localized: "The recording couldn't start. Please try again.")
             phase = .idle
         }

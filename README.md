@@ -61,7 +61,8 @@ The simulator can use `http://localhost:8787`, where photos come from the librar
 
 **Google Cloud:** `PROJECT=… ADMIN_EMAIL=… ./deploy/gcp.sh` sets up Cloud Run, Cloud SQL, Cloud Storage and Secret
 Manager in Frankfurt. It asks first, because the resources cost money. `SEED_DEMO=1` adds the demo visits. The script
-puts the Reonic dataset into the private container image if it is in `docs/`. *The script hasn't been run yet.*
+puts the Reonic dataset into the private container image if it is in `docs/`. Our demo runs on this setup. Its lab project
+doesn't allow IAM changes, so it uses the default service account (`SERVICE_ACCOUNT=…`), which is too powerful for production.
 
 | Command | What it does |
 | --- | --- |
@@ -129,9 +130,9 @@ re-reading the slot instructions. Not every checklist item has an expected answe
 
 - The photo shown for a slot can also show a risk. The workspace shows a high risk next to that photo, but the slot
   still counts as filled.
-- In the simulator, the field app was tested for pairing and for loading and opening visits. Taking, uploading and
-  checking photos, recording and background uploads still have to be tested from the app on a real iPhone. The
-  server's side of photo uploads and checks was tested through its API.
+- On a real iPhone, pairing with the cloud server, taking a photo and its AI check were tested by hand, and recording with
+  an automated test. Sending a recording from the app, background uploads and recovery after a lost connection still
+  have to be tested there.
 - Login and pairing limits are kept in memory, so the cloud setup runs a single instance.
 - The phone checks for news while the app is open. There are no push notifications yet.
 
@@ -163,7 +164,7 @@ re-reading the slot instructions. Not every checklist item has an expected answe
 | **ClickHouse** | Traces, answer revisions and evaluation history, shown under "Quality" | Live |
 | **Tavily** | Looks up public rules for flags such as asbestos or old meter cabinets | Live |
 
-Also used: TypeScript, Hono, Zod, PostgreSQL/PGlite, React, Vite, Tailwind CSS, Lucide, Swift and SwiftUI. Google Cloud
-is prepared, but not deployed yet.
+Also used: TypeScript, Hono, Zod, PostgreSQL/PGlite, React, Vite, Tailwind CSS, Lucide, Swift and SwiftUI. It runs
+on Google Cloud (Cloud Run, Cloud SQL, Cloud Storage, Secret Manager).
 
 `packages/core/src/reonic/checklist.types.ts` is Reonic's checklist format, provided for this hackathon.
