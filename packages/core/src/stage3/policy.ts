@@ -9,6 +9,12 @@ export const MIN_CONFIDENCE = 0.6;
 export const MIN_SLOT_CONFIDENCE = 0.6;
 export const MIN_FLAG_CONFIDENCE = 0.5;
 
+/** Backstop in case the model doesn't recognise a question as the customer's choice. */
+const CHOICE_TOPICS: readonly string[] = ["products_wanted", "desired_system_size", "timeline", "financing_budget", "smart_energy_management"];
+
+/** Checked on site or in writing: outweighs what somebody remembers or estimates. */
+const isStrongSpeech = (c: Claim) => (c.kind === "observation" && c.speakerRole === "consultant") || c.speakerRole === "document";
+
 export type EvidenceIndex = { photos: Map<string, Stage1Result>; claims: Map<string, Claim> };
 
 export const isUsable = (p?: Stage1Result) => p?.status === "ok" && p.output?.quality.usable === true;
@@ -64,7 +70,10 @@ export function decideItem(item: AnswerItem, m: ModelItem | undefined, idx: Evid
   const photoIds = m.photo.photoIds.filter((id) => isUsable(idx.photos.get(id)));
   const photo: Candidate = { source: "photo", ...clean(m.photo), confidence: m.photo.confidence, evidence: photoEvidence(photoIds, idx) };
   const speech: Candidate = { source: "conversation", ...clean(m.speech), confidence: m.speech.confidence, evidence: claimEvidence(m.speech.claimIds, idx) };
-  const p = hasValue(photo) && photo.evidence.length > 0 ? photo : undefined;
+  const cited = m.speech.claimIds.flatMap((id) => idx.claims.get(id) ?? []).filter((c) => c.grounded);
+  const customerChoice = m.customerChoice || cited.some((c) => CHOICE_TOPICS.includes(c.topic) && c.customerPosition !== "none");
+  // A picture can't show what the customer wants.
+  const p = !customerChoice && hasValue(photo) && photo.evidence.length > 0 ? photo : undefined;
   const s = hasValue(speech) && speech.evidence.length > 0 ? speech : undefined;
   const candidates = [p, s].filter((c) => c !== undefined);
   const val = (c: AnswerValue): AnswerValue => ({ partIds: c.partIds, text: c.text });
@@ -77,6 +86,17 @@ export function decideItem(item: AnswerItem, m: ModelItem | undefined, idx: Evid
     return result("missing", "no_evidence", null, [], []);
   }
 
+  // What the customer wants needs the customer's own words. One unconfirmed part is enough to stop a mixed answer.
+  if (customerChoice && s) {
+    const positions = cited.filter((c) => c.customerPosition !== "none");
+    const confirmed = positions.length > 0 && positions.every((c) => c.customerConfirmed);
+    if (!confirmed) {
+      const declined = positions.some((c) => c.customerPosition === "declined");
+      return result("needs_human", declined ? "customer_declined" : "customer_not_confirmed", null, [], [{ ...s, source: "proposal" }],
+        declined ? "The customer turned down at least part of this." : "This was proposed, but the customer didn't clearly agree. Ask them before planning with it.");
+    }
+  }
+
   // Radio is single choice: two options from one source means that source did not decide.
   if (item.type === "Radio" && candidates.some((c) => c.partIds.length > 1))
     return result("needs_human", "ambiguous_choice", null, [], candidates);
@@ -86,10 +106,7 @@ export function decideItem(item: AnswerItem, m: ModelItem | undefined, idx: Evid
     const contradict = item.type === "Radio" ? !same(p, s) : m.relation === "contradict";
     if (contradict) {
       if (!m.physical) return result("conflict", "intent_prefers_conversation", val(s), [s, p], candidates);
-      const measured = m.speech.claimIds.some((id) => {
-        const c = idx.claims.get(id);
-        return c?.grounded && c.kind === "observation" && c.speakerRole === "consultant";
-      });
+      const measured = cited.some((c) => c.kind === "observation" && c.speakerRole === "consultant");
       // A consultant's on-site measurement beats an estimate from a picture.
       if (measured) return result("conflict", "on_site_observation_beats_photo", val(s), [s, p], candidates);
       if (p.confidence >= CLEAR_PHOTO) return result("conflict", "clear_photo_beats_speech", val(p), [p, s], candidates);
@@ -107,7 +124,9 @@ export function decideItem(item: AnswerItem, m: ModelItem | undefined, idx: Evid
 
   const best = Math.max(...candidates.map((c) => c.confidence));
   if (best < MIN_CONFIDENCE) return result("needs_human", "low_confidence", null, [], candidates);
-  if (m.speechConflict === "unresolved" && s) return result("conflict", "speakers_disagree", value, candidates, candidates);
+  // "Resolved" needs something that can settle it: a correction, an on-site check or a document.
+  const unsettled = m.speechConflict === "resolved" && m.physical && !cited.some((c) => c.kind === "correction" || isStrongSpeech(c));
+  if ((m.speechConflict === "unresolved" || unsettled) && s) return result("conflict", "speakers_disagree", value, candidates, candidates);
   return result("filled", p && s ? "sources_combined" : p ? "photo_only" : "conversation_only", value, candidates, candidates);
 }
 

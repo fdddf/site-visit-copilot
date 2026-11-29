@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  answerItems, applyLock, applyVerdict, assignSlots, decideItem, gatekeeperIds, hazardFlags, imageSlots, loadChecklist, visibleItems, withoutClaimIds,
+  answerItems, applyLock, applyVerdict, assignSlots, isCustomerConfirmed, decideItem, gatekeeperIds, hazardFlags, imageSlots, loadChecklist, visibleItems, withoutClaimIds,
   type AnswerItem, type Claim, type EvidenceIndex, type ModelItem, type Stage1Result,
 } from "../src/index.js";
 
@@ -20,13 +20,16 @@ const photo = (photoId: string, o: { usable?: boolean; slots?: Array<[string, nu
   }) as unknown as Stage1Result;
 
 const claim = (claimId: string, o: Partial<Claim> = {}): Claim =>
-  ({ claimId, kind: "statement", speakerRole: "homeowner", grounded: true, segmentIds: ["seg"], quote: "q", ...o }) as Claim;
+  ({ claimId, kind: "statement", speakerRole: "homeowner", grounded: true, segmentIds: ["seg"], quote: "q", topic: "other", about: "this_customer", customerPosition: "none", customerConfirmed: false, ...o }) as Claim;
 
 const idx: EvidenceIndex = {
   photos: new Map([["good", photo("good")], ["bad", photo("bad", { usable: false })]]),
   claims: new Map([
     ["said", claim("said")],
     ["measured", claim("measured", { kind: "observation", speakerRole: "consultant" })],
+    ["wanted", claim("wanted", { topic: "products_wanted", customerPosition: "confirmed", customerConfirmed: true })],
+    ["pitched", claim("pitched", { topic: "products_wanted", speakerRole: "consultant", customerPosition: "open" })],
+    ["refused", claim("refused", { topic: "products_wanted", customerPosition: "declined" })],
     ["ungrounded", claim("ungrounded", { grounded: false })],
   ]),
 };
@@ -38,7 +41,7 @@ const none = { partIds: [] as string[], text: "", confidence: 0 };
 const P = (part: string, confidence = 0.9, photoIds = ["good"]) => ({ partIds: [part], text: "", photoIds, confidence });
 const S = (part: string, confidence = 0.9, claimIds = ["said"]) => ({ partIds: [part], text: "", claimIds, confidence });
 const model = (o: Partial<ModelItem>): ModelItem => ({
-  itemId: "i", physical: true, photo: { ...none, photoIds: [] }, speech: { ...none, claimIds: [] },
+  itemId: "i", physical: true, customerChoice: false, photo: { ...none, photoIds: [] }, speech: { ...none, claimIds: [] },
   relation: "single_source", speechConflict: "none", combined: { partIds: [], text: "" }, note: "", ...o,
 });
 const decide = (o: Partial<ModelItem>, type: AnswerItem["type"] = "Radio") => {
@@ -80,7 +83,6 @@ test("low confidence, ambiguous choices and disagreeing speakers are not silentl
   assert.equal(decide({ speech: S("a", 0.4) })[0], "needs_human");
   assert.equal(decide({ speech: { ...S("a"), partIds: ["a", "b"] } })[2], "ambiguous_choice");
   assert.deepEqual(decide({ speech: S("a"), speechConflict: "unresolved" }), ["conflict", ["a"], "speakers_disagree"]);
-  assert.equal(decide({ speech: S("a"), speechConflict: "resolved" })[0], "filled");
 });
 
 test("complementary checkbox evidence is combined", () => {
@@ -147,4 +149,36 @@ test("hazards are grouped per type, but separate existing systems stay separate"
   assert.equal(flags.filter((f) => f.type === "screw_in_fuses").length, 1);
   assert.equal(flags.find((f) => f.type === "screw_in_fuses")!.evidence.length, 2);
   assert.equal(flags.filter((f) => f.type === "existing_system").length, 2);
+});
+
+test("a consultant's proposal never becomes the customer's wish", () => {
+  const choice = (claimIds: string[], o: Partial<ModelItem> = {}) => decide({ physical: false, customerChoice: true, speech: S("a", 0.95, claimIds), ...o });
+  assert.deepEqual(choice(["wanted"]), ["filled", ["a"], "conversation_only"]);
+  assert.deepEqual(choice(["pitched"]), ["needs_human", null, "customer_not_confirmed"]);
+  assert.deepEqual(choice(["refused"]), ["needs_human", null, "customer_declined"]);
+  // One unconfirmed part stops a mixed answer, and so does having no position at all.
+  assert.deepEqual(choice(["wanted", "pitched"]), ["needs_human", null, "customer_not_confirmed"]);
+  assert.deepEqual(choice(["said"]), ["needs_human", null, "customer_not_confirmed"]);
+  // Also when the model doesn't recognise the question as the customer's choice, and a photo can't replace their words.
+  assert.deepEqual(choice(["pitched"], { customerChoice: false }), ["needs_human", null, "customer_not_confirmed"]);
+  assert.deepEqual(choice([], { photo: P("a"), speech: { ...none, claimIds: [] } }), ["needs_human", null, "no_valid_evidence"]);
+  const kept = decideItem(item("Radio"), model({ customerChoice: true, speech: S("a", 0.9, ["pitched"]) }), idx).candidates[0];
+  assert.deepEqual([kept?.source, kept?.partIds], ["proposal", ["a"]]);
+});
+
+test("the customer's agreement is only accepted if the customer says it", () => {
+  const check = (position: string, customerRole?: string, singleSpeaker = false) => isCustomerConfirmed({ position, customerRole, ownerRole: "consultant", singleSpeaker });
+  assert.equal(check("confirmed", "homeowner"), true);
+  assert.equal(check("confirmed", "household_member"), true);
+  assert.equal(check("confirmed", "consultant"), false);
+  assert.equal(check("confirmed", "other"), false);
+  assert.equal(check("confirmed"), false);
+  assert.equal(check("open", "homeowner"), false);
+  assert.equal(check("reported", undefined, true), true); // a voice note
+  assert.equal(check("reported", undefined, false), false);
+});
+
+test("conflicting statements are only settled by a correction, an on-site check or a document", () => {
+  assert.equal(decide({ speech: S("a"), speechConflict: "resolved" })[2], "speakers_disagree");
+  assert.equal(decide({ speech: S("a", 0.9, ["said", "measured"]), speechConflict: "resolved" })[0], "filled");
 });

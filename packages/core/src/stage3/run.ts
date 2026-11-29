@@ -55,7 +55,8 @@ export async function runStage3(opts: {
 
   const items = answerItems(checklist);
   const slots = imageSlots(checklist);
-  const claims = conversation.claims.filter((c) => c.grounded);
+  // Claims about somebody else's house or offer are dropped here, so no later step can use them for this customer.
+  const claims = conversation.claims.filter((c) => c.grounded && c.about === "this_customer");
   const idx: EvidenceIndex = { photos: new Map(photos.map((p) => [p.photoId, p])), claims: new Map(claims.map((c) => [c.claimId, c])) };
   const photoIds = photos.filter((p) => p.status === "ok").map((p) => p.photoId);
   const claimIds = claims.map((c) => c.claimId);

@@ -1,0 +1,100 @@
+{
+ "meetingName": "On-site consultation",
+ "segments": [
+  {
+   "timeSeconds": 0,
+   "speaker": "Speaker 1",
+   "text": "Good morning, thanks for having me. I'm here to look at the roof and the spot for the heat pump."
+  },
+  {
+   "timeSeconds": 9,
+   "speaker": "Speaker 2",
+   "text": "Good morning, come in. My brother-in-law Uwe is here too, he did all of this last year."
+  },
+  {
+   "timeSeconds": 18,
+   "speaker": "Speaker 3",
+   "text": "Morning. I can tell you, get several quotes. I had one from a company in Leipzig for twenty-eight thousand."
+  },
+  {
+   "timeSeconds": 28,
+   "speaker": "Speaker 1",
+   "text": "Good to know. So, looking at your roof from the drone pictures, I would simply fill it. As much as possible, that always pays off."
+  },
+  {
+   "timeSeconds": 40,
+   "speaker": "Speaker 2",
+   "text": "Mm-hm. What does that cost, roughly, compared to a small system?"
+  },
+  {
+   "timeSeconds": 47,
+   "speaker": "Speaker 1",
+   "text": "It depends, around four thousand more. And then I'd put in our energy management too, it controls everything automatically. Everybody takes that."
+  },
+  {
+   "timeSeconds": 60,
+   "speaker": "Speaker 2",
+   "text": "Okay. And that runs on an app, or how does it work?"
+  },
+  {
+   "timeSeconds": 66,
+   "speaker": "Speaker 1",
+   "text": "Exactly, on an app. I'll put it in the offer. Is your house listed?"
+  },
+  {
+   "timeSeconds": 73,
+   "speaker": "Speaker 2",
+   "text": "No, ours isn't. Only the neighbour's, the half-timbered one, that one is protected."
+  },
+  {
+   "timeSeconds": 81,
+   "speaker": "Speaker 1",
+   "text": "Good. Then I'll pencil you in for two to three months from now, that's when a crew is free."
+  },
+  {
+   "timeSeconds": 90,
+   "speaker": "Speaker 2",
+   "text": "Let's not fix anything yet. My husband and I have to talk about it first."
+  },
+  {
+   "timeSeconds": 98,
+   "speaker": "Speaker 1",
+   "text": "Of course. Let's go outside. The heat pump would go here, next to the terrace. How far is it to the neighbour's house?"
+  },
+  {
+   "timeSeconds": 109,
+   "speaker": "Speaker 2",
+   "text": "Oh, ten metres, I'd say."
+  },
+  {
+   "timeSeconds": 113,
+   "speaker": "Speaker 1",
+   "text": "I'll measure it. The laser says four metres twenty to their wall."
+  },
+  {
+   "timeSeconds": 120,
+   "speaker": "Speaker 2",
+   "text": "Really? It looks like much more."
+  },
+  {
+   "timeSeconds": 125,
+   "speaker": "Speaker 3",
+   "text": "Mine is twelve metres away from next door, that was no problem at all."
+  },
+  {
+   "timeSeconds": 133,
+   "speaker": "Speaker 1",
+   "text": "And what tiles are those on the roof? From here they look like Frankfurt pans."
+  },
+  {
+   "timeSeconds": 141,
+   "speaker": "Speaker 2",
+   "text": "Frankfurt pans, yes. We had the roof redone in 2011, it's on the invoice."
+  },
+  {
+   "timeSeconds": 149,
+   "speaker": "Speaker 1",
+   "text": "Thank you. Then I have everything I need outside."
+  }
+ ]
+}

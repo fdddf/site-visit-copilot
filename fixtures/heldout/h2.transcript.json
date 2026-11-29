@@ -1,0 +1,100 @@
+{
+ "meetingName": "On-site consultation",
+ "segments": [
+  {
+   "timeSeconds": 0,
+   "speaker": "Speaker 1",
+   "text": "Hello, nice to meet you both. Shall we start with what you have in mind?"
+  },
+  {
+   "timeSeconds": 8,
+   "speaker": "Speaker 2",
+   "text": "Hello. We want solar on the roof, and honestly as soon as possible."
+  },
+  {
+   "timeSeconds": 15,
+   "speaker": "Speaker 3",
+   "text": "Hello. I'm his wife. I do the paperwork in this house."
+  },
+  {
+   "timeSeconds": 21,
+   "speaker": "Speaker 1",
+   "text": "Great. For your consumption I'd suggest a system of about twelve kilowatt peak. Anything bigger won't pay off. Does that work for you?"
+  },
+  {
+   "timeSeconds": 33,
+   "speaker": "Speaker 2",
+   "text": "Yes, twelve sounds right. Let's do that."
+  },
+  {
+   "timeSeconds": 38,
+   "speaker": "Speaker 1",
+   "text": "Would you like smart energy management with it, so the battery follows the electricity price?"
+  },
+  {
+   "timeSeconds": 47,
+   "speaker": "Speaker 2",
+   "text": "I don't know much about that."
+  },
+  {
+   "timeSeconds": 52,
+   "speaker": "Speaker 3",
+   "text": "But I do, and yes, we want that. We talked about it last week."
+  },
+  {
+   "timeSeconds": 59,
+   "speaker": "Speaker 1",
+   "text": "Perfect. Have you received an offer from another company?"
+  },
+  {
+   "timeSeconds": 66,
+   "speaker": "Speaker 3",
+   "text": "Yes, we got one from a company in Potsdam last Tuesday. I can show it to you."
+  },
+  {
+   "timeSeconds": 74,
+   "speaker": "Speaker 1",
+   "text": "I'd like to see it later. Do you know the roof pitch?"
+  },
+  {
+   "timeSeconds": 80,
+   "speaker": "Speaker 2",
+   "text": "Forty-five degrees, I think."
+  },
+  {
+   "timeSeconds": 85,
+   "speaker": "Speaker 3",
+   "text": "Wait, I have the roofer's invoice here. It says thirty-eight degrees."
+  },
+  {
+   "timeSeconds": 92,
+   "speaker": "Speaker 2",
+   "text": "Then it's thirty-eight, sure."
+  },
+  {
+   "timeSeconds": 97,
+   "speaker": "Speaker 1",
+   "text": "Thirty-eight, thank you. One more thing about the timing: if we start now, the scaffolding would be up in January."
+  },
+  {
+   "timeSeconds": 108,
+   "speaker": "Speaker 2",
+   "text": "Hm, in winter? The bathroom gets renovated until spring."
+  },
+  {
+   "timeSeconds": 115,
+   "speaker": "Speaker 3",
+   "text": "Let's do it in eight months or so, when the bathroom is finished. Agreed?"
+  },
+  {
+   "timeSeconds": 123,
+   "speaker": "Speaker 2",
+   "text": "Agreed, eight months is better than right away."
+  },
+  {
+   "timeSeconds": 129,
+   "speaker": "Speaker 1",
+   "text": "Then I'll note down eight months."
+  }
+ ]
+}

@@ -9,7 +9,7 @@ export type Evidence =
 export type AnswerValue = { partIds: string[]; text: string };
 
 /** One side of the argument, kept so the planner can pick it with one click. */
-export type Candidate = AnswerValue & { source: "photo" | "conversation"; confidence: number; evidence: Evidence[] };
+export type Candidate = AnswerValue & { source: "photo" | "conversation" | "proposal"; confidence: number; evidence: Evidence[] };
 
 export type ItemResult = {
   itemId: string;
@@ -58,6 +58,7 @@ export const SPEECH_CONFLICTS = ["none", "resolved", "unresolved"] as const;
 export const ModelItem = z.object({
   itemId: z.string(),
   physical: z.boolean(),
+  customerChoice: z.boolean(),
   photo: PhotoReading,
   speech: SpeechReading,
   relation: z.enum(RELATIONS),
@@ -103,6 +104,7 @@ export function itemsResponseSchema(v: { itemIds: string[]; partIds: string[]; p
       obj({
         itemId: ids(v.itemIds),
         physical: { type: "boolean" },
+        customerChoice: { type: "boolean" },
         photo: obj({ partIds: parts, text: str, photoIds: list(ids(v.photoIds)), confidence: num }),
         speech: obj({ partIds: parts, text: str, claimIds: list(ids(v.claimIds)), confidence: num }),
         relation: { type: "string", enum: [...RELATIONS] },

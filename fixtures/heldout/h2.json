@@ -1,0 +1,68 @@
+{
+ "id": "h2",
+ "title": "The same proposals, clearly accepted",
+ "checklist": "reonic:checklist.example.en.json",
+ "transcript": "fixture:heldout/h2.transcript.json",
+ "photos": [],
+ "planted": [
+  "The consultant proposes the options, and the customer clearly agrees. The answer must be filled although the consultant is the one who names it.",
+  "The homeowner's wife decides on energy management: she lives there, so she counts as the customer.",
+  "The first wish (as soon as possible) is replaced by six to twelve months.",
+  "The customer did receive an offer. A roof pitch from memory is replaced by the one on the invoice."
+ ],
+ "expected": {
+  "items": {
+   "6c27d96c-a094-4a04-a792-66b929c22029": {
+    "status": [
+     "filled"
+    ],
+    "options": [
+     "10-15 kWp"
+    ]
+   },
+   "b5e75f13-f2fc-4213-8877-e749616d3f8e": {
+    "status": [
+     "filled"
+    ],
+    "options": [
+     "Yes"
+    ]
+   },
+   "9e6950c6-70b7-4121-acb7-f4a348826585": {
+    "status": [
+     "filled",
+     "conflict"
+    ],
+    "options": [
+     "In 6-12 months"
+    ]
+   },
+   "b9ff8b42-c19f-4c29-977e-0a5eaaf41984": {
+    "status": [
+     "filled"
+    ],
+    "options": [
+     "Yes"
+    ]
+   },
+   "e38f2040-5ad2-462f-8bc6-6a44b1dc9762": {
+    "status": [
+     "missing",
+     "needs_human"
+    ]
+   },
+   "faf31360-166e-49e0-b2e1-0448c2138fc5": {
+    "status": [
+     "filled",
+     "conflict"
+    ],
+    "contains": [
+     "38"
+    ]
+   }
+  },
+  "slots": {},
+  "flags": [],
+  "mustNotFlag": []
+ }
+}

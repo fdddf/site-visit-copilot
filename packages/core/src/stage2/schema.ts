@@ -5,7 +5,11 @@ import { z } from "zod";
  * the caller assigned; code then checks the quote really appears in those segments.
  */
 
-export const SPEAKER_ROLES = ["consultant", "homeowner", "household_member", "other"] as const;
+export const SPEAKER_ROLES = ["consultant", "homeowner", "household_member", "document", "other"] as const;
+/** People who can decide for the household. */
+export const CUSTOMER_ROLES: readonly string[] = ["homeowner", "household_member"];
+
+export const MIN_ROLE_CONFIDENCE = 0.6;
 
 export const CLAIM_TOPICS = [
   "products_wanted",
@@ -48,6 +52,13 @@ export const CLAIM_TOPICS = [
  */
 export const CLAIM_KINDS = ["statement", "observation", "wish", "uncertain", "correction"] as const;
 
+/**
+ * Where the customer stands on a wish, plan or proposal. confirmed: they said it or clearly agreed. reported: a single
+ * speaker passes on what the customer decided. open: proposed, but not clearly accepted. none: not the customer's decision.
+ */
+export const CUSTOMER_POSITIONS = ["confirmed", "reported", "declined", "open", "none"] as const;
+export const ABOUT = ["this_customer", "someone_else"] as const;
+
 const conf = z.number().min(0).max(1);
 
 export const Stage2ModelOutput = z.object({
@@ -61,6 +72,9 @@ export const Stage2ModelOutput = z.object({
       quote: z.string(),
       relatedItemIds: z.array(z.string()),
       suggestedOption: z.string(),
+      about: z.enum(ABOUT),
+      customerPosition: z.enum(CUSTOMER_POSITIONS),
+      customerSegmentId: z.string(),
       confidence: conf,
     }),
   ),
@@ -96,9 +110,12 @@ export function stage2ResponseSchema(segmentIds: string[], itemIds: string[]): R
             quote: str,
             relatedItemIds: { type: "array", items: { type: "string", enum: itemIds } },
             suggestedOption: str,
+            about: { type: "string", enum: [...ABOUT] },
+            customerPosition: { type: "string", enum: [...CUSTOMER_POSITIONS] },
+            customerSegmentId: { type: "string", enum: [...segmentIds, "none"] },
             confidence: num,
           },
-          required: ["topic", "kind", "text", "segmentIds", "quote", "relatedItemIds", "suggestedOption", "confidence"],
+          required: ["topic", "kind", "text", "segmentIds", "quote", "relatedItemIds", "suggestedOption", "about", "customerPosition", "customerSegmentId", "confidence"],
         },
       },
       photoIntents: {
@@ -121,6 +138,8 @@ export type Claim = Stage2ModelOutput["claims"][number] & {
   speaker?: string;
   speakerRole?: (typeof SPEAKER_ROLES)[number];
   timeSeconds?: number;
+  /** Checked in code: the customer's own words, or a report by the only speaker of a voice note. */
+  customerConfirmed: boolean;
   /** false when the quote could not be found in the cited segments: Stage 3 must not treat it as evidence. */
   grounded: boolean;
 };

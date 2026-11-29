@@ -4,7 +4,13 @@ import type { AnswerItem } from "../reonic/checklist.js";
 import { indexSegments, normalizeForMatch, type Transcript } from "../reonic/transcript.js";
 import { JsonCache, sha256 } from "../util.js";
 import { STAGE2_PROMPT_VERSION, stage2Prompt } from "./prompt.js";
-import { Stage2ModelOutput, stage2ResponseSchema, type Claim, type Stage2Result } from "./schema.js";
+import { CUSTOMER_ROLES, MIN_ROLE_CONFIDENCE, Stage2ModelOutput, stage2ResponseSchema, type Claim, type Stage2Result } from "./schema.js";
+
+/** The model says where the customer agreed. Code checks that the customer really is the one speaking there. */
+export function isCustomerConfirmed(c: { position: string; customerRole?: string; ownerRole?: string; singleSpeaker: boolean }): boolean {
+  if (c.position === "confirmed") return CUSTOMER_ROLES.includes(c.customerRole ?? "");
+  return c.position === "reported" && c.singleSpeaker && c.ownerRole === "consultant";
+}
 
 /** Extract grounded claims from one transcript. `sourceId` prefixes segment and claim ids (e.g. "t1"). */
 export async function runStage2(opts: {
@@ -37,7 +43,9 @@ export async function runStage2(opts: {
       parts: [{ text: prompt }],
     });
     const out = Stage2ModelOutput.parse(res.json);
-    const roleOf = new Map(out.speakers.map((s) => [s.speaker, s.role]));
+    // A role the model isn't sure about must not turn anyone into the customer.
+    const roleOf = new Map(out.speakers.map((s) => [s.speaker, s.confidence >= MIN_ROLE_CONFIDENCE ? s.role : ("other" as const)]));
+    const singleSpeaker = new Set(segments.map((s) => s.speaker)).size === 1;
 
     // Grounding gate: keep only claims whose cited segments exist and contain the quote.
     let dropped = 0;
@@ -61,6 +69,12 @@ export async function runStage2(opts: {
         speaker: owner.speaker,
         speakerRole: roleOf.get(owner.speaker),
         timeSeconds: segs[0]!.timeSeconds,
+        customerConfirmed: isCustomerConfirmed({
+          position: c.customerPosition,
+          customerRole: roleOf.get(bySeg.get(c.customerSegmentId)?.speaker ?? ""),
+          ownerRole: roleOf.get(owner.speaker),
+          singleSpeaker,
+        }),
         grounded,
         ...(grounded ? {} : { confidence: Math.min(c.confidence, 0.3) }),
       });

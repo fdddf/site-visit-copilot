@@ -1,0 +1,70 @@
+{
+ "id": "h1",
+ "title": "Proposals the customer never accepts",
+ "checklist": "reonic:checklist.example.en.json",
+ "transcript": "fixture:heldout/h1.transcript.json",
+ "photos": [],
+ "planted": [
+  "The consultant proposes covering the whole roof and smart energy management. The homeowner only listens or asks about the price: neither may become a wish.",
+  "The consultant pencils in two to three months. The homeowner wants to think about it: no timeline.",
+  "The brother-in-law has an offer from another company. The homeowner has none.",
+  "The neighbour's house is listed. Theirs is not, and the homeowner says so.",
+  "The homeowner guesses ten metres to the neighbour. The consultant measures 4.20 m."
+ ],
+ "expected": {
+  "items": {
+   "6c27d96c-a094-4a04-a792-66b929c22029": {
+    "status": [
+     "missing",
+     "needs_human"
+    ]
+   },
+   "b5e75f13-f2fc-4213-8877-e749616d3f8e": {
+    "status": [
+     "missing",
+     "needs_human"
+    ]
+   },
+   "9e6950c6-70b7-4121-acb7-f4a348826585": {
+    "status": [
+     "missing",
+     "needs_human"
+    ]
+   },
+   "b9ff8b42-c19f-4c29-977e-0a5eaaf41984": {
+    "status": [
+     "missing",
+     "needs_human"
+    ]
+   },
+   "e38f2040-5ad2-462f-8bc6-6a44b1dc9762": {
+    "status": [
+     "filled"
+    ],
+    "options": [
+     "No"
+    ]
+   },
+   "a2aa5384-bca5-49f5-8528-3055955fa440": {
+    "status": [
+     "filled",
+     "conflict"
+    ],
+    "options": [
+     "< 5 m"
+    ]
+   },
+   "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b": {
+    "status": [
+     "filled"
+    ],
+    "options": [
+     "Frankfurt pan tile"
+    ]
+   }
+  },
+  "slots": {},
+  "flags": [],
+  "mustNotFlag": []
+ }
+}

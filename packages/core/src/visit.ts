@@ -31,7 +31,8 @@ export function resolveRef(ref: string, dirs: VisitDirs): string {
 }
 
 export async function loadVisit(id: string, dirs: VisitDirs): Promise<VisitFixture> {
-  return JSON.parse(await readFile(join(dirs.fixturesDir, "visits", `${id}.json`), "utf8")) as VisitFixture;
+  // h1, h2, …: held-out conversations that were never used to adjust prompts or rules.
+  return JSON.parse(await readFile(join(dirs.fixturesDir, id.startsWith("h") ? "heldout" : "visits", `${id}.json`), "utf8")) as VisitFixture;
 }
 
 export type VisitResult = PipelineResult & { checklist: Checklist };
