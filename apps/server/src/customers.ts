@@ -81,7 +81,7 @@ export class Customers {
   // ---- The customer's side
   private async byToken(token: string): Promise<RequestRow> {
     const [request] = await this.db.query<RequestRow>(`SELECT ${REQUEST} WHERE r.token_hash = $1`, [hashToken(token)]);
-    if (!request || request.status === "cancelled" || (request.status === "open" && Date.parse(request.expires_at) < Date.now()))
+    if (!request || request.status === "cancelled" || Date.parse(request.expires_at) < Date.now())
       throw new DomainError(404, "This link is no longer valid. Please ask your installer for a new one.");
     return request;
   }

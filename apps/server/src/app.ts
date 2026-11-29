@@ -498,13 +498,15 @@ export function createApp(deps: {
 
   app.get("/api/events", (c) => {
     const { orgId } = c.get("actor");
+    // Browsers reconnect by themselves, which checks the session again.
+    const until = Date.now() + 15 * 60_000;
     return streamSSE(c, async (stream) => {
       const resume = Number(c.req.header("last-event-id"));
       let last = Number.isSafeInteger(resume) && resume > 0 ? resume
         : (await db.query<{ id: number }>("SELECT COALESCE(max(id), 0)::bigint AS id FROM events WHERE org_id = $1", [orgId]))[0]!.id;
       let quiet = 0;
       // Reading from the table (not memory) also works when another instance made the change.
-      while (!stream.aborted && !stream.closed) {
+      while (!stream.aborted && !stream.closed && Date.now() < until) {
         const events = await db.query<{ id: number; visit_id: string | null; type: string }>(
           "SELECT id, visit_id, type FROM events WHERE org_id = $1 AND id > $2 ORDER BY id LIMIT 100", [orgId, last],
         );

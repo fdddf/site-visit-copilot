@@ -286,6 +286,46 @@ test("conversations need everyone's agreement, and deleting one removes everythi
   assert.equal((await recording({ consentAt: now() })).asset.label, "talk2"); // labels are never reused
 });
 
+test("refused uploads store nothing, and unrelated files can't complete a task", async () => {
+  const id = await reviewed();
+  await visits.sendBack(admin, id, [{ kind: "photo", targetId: SLOT, instructions: "" }]);
+  const [task] = await visits.tasks(id);
+  let stored = 0;
+  const counting = new Visits(db, Object.assign(Object.create(storage) as LocalStorage, {
+    put: async (key: string, bytes: Uint8Array<ArrayBuffer>) => {
+      stored++;
+      await storage.put(key, bytes);
+    },
+  }));
+  const add = (o: object, actor = tom) => counting.addAsset(actor, id, { id: randomUUID(), kind: "photo", name: "a", bytes: JPEG(9), capturedAt: now(), ...o });
+  const talk = (ms: number) => add({ kind: "conversation", bytes: M4A, consentAt: new Date(Date.now() + ms).toISOString() });
+
+  await assert.rejects(add({ taskId: randomUUID() }), domain(400));
+  await assert.rejects(add({ taskId: task!.id }), domain(400)); // not for the requested slot
+  await assert.rejects(add({ taskId: task!.id, kind: "voice", bytes: M4A }), domain(400));
+  await assert.rejects(talk(3600_000), domain(400));
+  await assert.rejects(talk(-31 * 24 * 3600_000), domain(400));
+  assert.equal(stored, 0);
+  await talk(-3 * 24 * 3600_000); // recorded while the phone was offline
+  await add({ taskId: task!.id, hintPartId: SLOT });
+  assert.equal(stored, 2);
+
+  await db.query("UPDATE visits SET status = 'approved' WHERE id = $1", [id]);
+  await assert.rejects(visits.get(tom, id), domain(404));
+  await assert.rejects(add({}, admin), domain(409));
+  assert.equal(stored, 2);
+});
+
+test("a finished customer link also expires", async () => {
+  const id = await reviewed();
+  const body = { phone: "+49 170 1234567", tasks: [{ kind: "photo", targetId: SLOT, instructions: "" }] };
+  const token = (await json<{ path: string }>(post(`/api/visits/${id}/customer`, body, await signIn()))).path.split("#")[1]!;
+  await db.query("UPDATE customer_requests SET status = 'done'");
+  assert.equal((await post("/api/customer/open", { token })).status, 200); // still says thank you
+  await db.query("UPDATE customer_requests SET expires_at = now() - interval '1 minute'");
+  assert.equal((await post("/api/customer/open", { token })).status, 404);
+});
+
 test("a wrong photo can be deleted, but only by the worker who took it or by a planner", async () => {
   const { id } = await visits.create(admin, { checklist, customerName: "C", address: "", scheduledAt: now(), assigneeId: tom.userId });
   const add = async (n: number, actor = tom) => (await visits.addAsset(actor, id, { id: randomUUID(), kind: "photo", name: "p.jpg", bytes: JPEG(n), capturedAt: now() })).asset;

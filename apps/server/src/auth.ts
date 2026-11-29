@@ -87,19 +87,19 @@ export async function sessionActor(db: Db, token: string): Promise<Actor | undef
   )[0];
 }
 
-// No 0/O or 1/I. 32^8 combinations, valid for 10 minutes, usable once, behind a rate limit.
+// No 0/O or 1/I. 32^12 combinations (too many to guess even from the stored hash), valid for 10 minutes, usable once, behind a rate limit.
 const ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const PAIRING_MINUTES = 10;
 export const normalizeCode = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 /** A new code replaces the worker's earlier ones. */
 export async function createPairingCode(sql: Sql, userId: string): Promise<string> {
-  const code = Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
+  const code = Array.from({ length: 12 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
   await sql.query("DELETE FROM pairing_codes WHERE user_id = $1 OR expires_at < now()", [userId]);
   await sql.query("INSERT INTO pairing_codes (code_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(mins => $3))", [
     hashToken(code), userId, PAIRING_MINUTES,
   ]);
-  return `${code.slice(0, 4)}-${code.slice(4)}`;
+  return code.match(/.{4}/g)!.join("-");
 }
 
 export async function pairDevice(db: Db, code: string, deviceName: string): Promise<{ token: string; actor: Actor } | undefined> {
@@ -134,7 +134,14 @@ export class RateLimit {
   private hits = new Map<string, { n: number; until: number }>();
   constructor(private max: number, private windowMs: number) {}
   allow(key: string, now = Date.now()): boolean {
-    if (this.hits.size > 10_000) for (const [k, v] of this.hits) if (v.until < now) this.hits.delete(k);
+    if (this.hits.size > 10_000) {
+      for (const [k, v] of this.hits) if (v.until < now) this.hits.delete(k);
+      // Still full of active entries: drop the oldest, so memory stays limited.
+      for (const k of this.hits.keys()) {
+        if (this.hits.size <= 10_000) break;
+        this.hits.delete(k);
+      }
+    }
     const hit = this.hits.get(key);
     if (!hit || hit.until < now) {
       this.hits.set(key, { n: 1, until: now + this.windowMs });

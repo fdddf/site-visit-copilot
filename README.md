@@ -100,8 +100,8 @@ pnpm start                # http://localhost:8787
 The first start creates a login in `.data/first-login.txt`. The database is Postgres embedded in the app, so there is
 nothing else to install. Set `DATABASE_URL` to use a Postgres server.
 
-The Reonic dataset is not part of this repository. Unpack it and point `REONIC_DATA_DIR` at it to get demo visits and
-the default checklist. Without it, upload a checklist when planning a visit, for example
+The Reonic dataset is not part of this repository. Unpack it and point `REONIC_DATA_DIR` at it to get the
+default checklist, and set `SEED_DEMO=1` to also get demo visits. Without the dataset, upload a checklist when planning a visit, for example
 `fixtures/checklists/conditional.json`.
 
 Gradium, Vonage, ClickHouse and Tavily are optional. Without a key, their features are switched off.

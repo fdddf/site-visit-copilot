@@ -39,6 +39,8 @@ export const cacheDirOf = (visitId: string) => `.cache/visits/${visitId}`;
 export const clearCache = (visitId: string) => rm(cacheDirOf(visitId), { recursive: true, force: true });
 
 export const MAX_PHOTOS = 80;
+/** Each one is a separate model call in every analysis. */
+const MAX_OTHER = 40;
 const MAX_PER_CUSTOMER_TASK = 5;
 const LABEL: Record<Exclude<AssetRow["kind"], "photo">, string> = { voice: "note", conversation: "talk", document: "doc", transcript: "t" };
 const EDITABLE: Status[] = ["scheduled", "in_progress", "needs_field", "submitted", "in_review"];
@@ -108,7 +110,7 @@ export class Visits {
   async get(actor: Actor, id: string, sql: Sql = this.db, lock = false): Promise<VisitRow> {
     const [visit] = await sql.query<VisitRow>(
       `SELECT ${VISIT} FROM visits v LEFT JOIN users u ON u.id = v.assignee_id
-       WHERE v.id = $1 AND v.org_id = $2 AND ($3::uuid IS NULL OR v.assignee_id = $3) ${lock ? "FOR UPDATE OF v" : ""}`,
+       WHERE v.id = $1 AND v.org_id = $2 AND ($3::uuid IS NULL OR (v.assignee_id = $3 AND v.status <> 'approved')) ${lock ? "FOR UPDATE OF v" : ""}`,
       [id, actor.orgId, actor.role === "field" ? actor.userId : null],
     );
     if (!visit) throw new DomainError(404, "Visit not found");
@@ -195,6 +197,8 @@ export class Visits {
     if (before) return { asset: before, created: false };
     if (a.hintPartId && !imageSlots(visit.checklist).some((s) => s.partId === a.hintPartId)) throw new DomainError(400, "Unknown photo slot");
 
+    // Checked before anything is stored, so a refused upload leaves no file behind, and again below under the lock.
+    await this.checkUpload(this.db, visit, actor, a);
     // The key contains the content hash, so a concurrent upload can't replace someone else's bytes.
     const key = `${visitId}/${a.id}-${sha256.slice(0, 16)}${type.ext}`;
     await this.storage.put(key, a.bytes);
@@ -203,30 +207,14 @@ export class Visits {
       const v = await this.get(actor, visitId, sql, true); // the lock also makes label numbers unique
       const again = await existing(sql);
       if (again) return { asset: again, created: false };
+      // Deleted while it was being stored. The id can never be used again, so removing the file is safe.
       if ((await this.deletedAssets(visitId, sql)).includes(a.id)) {
         await this.storage.remove(key);
         throw new DomainError(409, "This file was deleted");
       }
-      const open: Status[] = actor.role === "field" ? ["scheduled", "in_progress", "needs_field"] : EDITABLE;
-      if (!open.includes(v.status)) throw new DomainError(409, "This visit no longer accepts uploads", { status: v.status });
-      if (a.taskId || actor.role === "customer") {
-        // Customers can only answer the open tasks of their own request, and field workers only their own tasks.
-        const [task] = await sql.query<{ files: number }>(
-          `SELECT (SELECT count(*)::int FROM assets a WHERE a.task_id = t.id) AS files FROM tasks t LEFT JOIN customer_requests r ON r.id = t.request_id
-           WHERE t.id = $1 AND t.visit_id = $2 AND t.request_id IS NOT DISTINCT FROM $3::uuid AND (r.id IS NULL OR (r.status = 'open' AND r.expires_at > now()))`,
-          [a.taskId ?? null, visitId, actor.requestId ?? null],
-        );
-        if (!task) throw new DomainError(actor.role === "customer" ? 409 : 400, "This request is no longer open");
-        if (actor.role === "customer" && task.files >= MAX_PER_CUSTOMER_TASK) throw new DomainError(409, "That's enough for this point, thank you");
-      }
-
-      const [count] = await sql.query<{ stored: number; ever: number }>(
-        `SELECT (SELECT count(*)::int FROM assets WHERE visit_id = $1 AND kind = $2) AS stored,
-                (SELECT count(*)::int FROM events WHERE visit_id = $1 AND type = 'asset.added' AND data->>'kind' = $2) AS ever`, [visitId, a.kind],
-      );
-      if (a.kind === "photo" && count!.stored >= MAX_PHOTOS) throw new DomainError(409, `A visit can have at most ${MAX_PHOTOS} photos`);
+      const count = await this.checkUpload(sql, v, actor, a);
       // Counting every file ever added means a deleted file's label is never given to a new one.
-      const n = count!.ever + 1;
+      const n = count.ever + 1;
       const label = a.kind === "photo" ? `photo_${String(n).padStart(3, "0")}` : `${LABEL[a.kind]}${n}`;
       const [asset] = await sql.query<AssetRow>(
         `INSERT INTO assets (id, visit_id, kind, label, name, sha256, mime, bytes, storage_key, captured_at, hint_part_id, task_id, transcript, created_by, consent)
@@ -241,6 +229,41 @@ export class Visits {
       await emit(sql, v.org_id, visitId, actor.name, "asset.added", { label, kind: a.kind });
       return { asset: asset!, created: true };
     });
+  }
+
+  /** Everything that can refuse an upload. Returns how many files of this kind are stored, and how many there ever were. */
+  private async checkUpload(
+    sql: Sql, visit: VisitRow, actor: Actor, a: { id: string; kind: AssetRow["kind"]; hintPartId?: string | null; taskId?: string | null; consentAt?: string },
+  ): Promise<{ stored: number; ever: number }> {
+    if ((await this.deletedAssets(visit.id, sql)).includes(a.id)) throw new DomainError(409, "This file was deleted");
+    const open: Status[] = actor.role === "field" ? ["scheduled", "in_progress", "needs_field"] : EDITABLE;
+    if (!open.includes(visit.status)) throw new DomainError(409, "This visit no longer accepts uploads", { status: visit.status });
+    if (a.kind === "conversation") {
+      // Phones can be offline for days, but an agreement from the future or from long ago can't be right.
+      const age = Date.now() - Date.parse(a.consentAt ?? "");
+      if (!(age > -5 * 60_000 && age < 30 * 24 * 3600_000)) throw new DomainError(400, "The time of the agreement can't be right. Please check the phone's clock.");
+    }
+    if (a.taskId || actor.role === "customer") {
+      // Customers can only answer the open tasks of their own request, and field workers only their own tasks.
+      const [task] = await sql.query<{ files: number; kind: TaskRow["kind"]; part_id: string | null }>(
+        `SELECT t.kind, t.part_id, (SELECT count(*)::int FROM assets a WHERE a.task_id = t.id) AS files FROM tasks t LEFT JOIN customer_requests r ON r.id = t.request_id
+         WHERE t.id = $1 AND t.visit_id = $2 AND t.request_id IS NOT DISTINCT FROM $3::uuid AND (r.id IS NULL OR (r.status = 'open' AND r.expires_at > now()))`,
+        [a.taskId ?? null, visit.id, actor.requestId ?? null],
+      );
+      if (!task) throw new DomainError(actor.role === "customer" ? 409 : 400, "This request is no longer open");
+      if (actor.role === "customer" && task.files >= MAX_PER_CUSTOMER_TASK) throw new DomainError(409, "That's enough for this point, thank you");
+      // Something unrelated must not complete a task.
+      const fits = task.kind === "photo" ? a.kind === "photo" && a.hintPartId === task.part_id : a.kind !== "photo" && a.kind !== "document";
+      if (!fits) throw new DomainError(400, task.kind === "photo" ? "This task needs the requested photo" : "This task needs an answer");
+    }
+    const [count] = await sql.query<{ stored: number; others: number; ever: number }>(
+      `SELECT (SELECT count(*)::int FROM assets WHERE visit_id = $1 AND kind = $2) AS stored,
+              (SELECT count(*)::int FROM assets WHERE visit_id = $1 AND kind <> 'photo') AS others,
+              (SELECT count(*)::int FROM events WHERE visit_id = $1 AND type = 'asset.added' AND data->>'kind' = $2) AS ever`, [visit.id, a.kind],
+    );
+    if (a.kind === "photo" && count!.stored >= MAX_PHOTOS) throw new DomainError(409, `A visit can have at most ${MAX_PHOTOS} photos`);
+    if (a.kind !== "photo" && count!.others >= MAX_OTHER) throw new DomainError(409, `A visit can have at most ${MAX_OTHER} recordings and documents`);
+    return count!;
   }
 
   /**

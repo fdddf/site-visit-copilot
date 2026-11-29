@@ -78,6 +78,7 @@ const checklistSchema = z.looseObject({
 export function parseChecklist(json: unknown): Checklist {
   const checklist = checklistSchema.parse(json) as unknown as Checklist;
   const ids = [...walkItems(checklist)].map((x) => x.item.id);
+  if (ids.length > 500) throw new Error("A checklist can have at most 500 items");
   if (new Set(ids).size !== ids.length) throw new Error("Item ids in the checklist must be unique");
   return checklist;
 }

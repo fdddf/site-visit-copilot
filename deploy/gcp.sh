@@ -36,6 +36,8 @@ fi
 if ! g storage buckets describe "gs://$BUCKET" >/dev/null 2>&1; then
   g storage buckets create "gs://$BUCKET" --location "$REGION" --uniform-bucket-level-access --public-access-prevention
 fi
+# Also for a bucket that already existed: customer photos must never become public.
+g storage buckets update "gs://$BUCKET" --uniform-bucket-level-access --public-access-prevention >/dev/null
 g storage buckets add-iam-policy-binding "gs://$BUCKET" --member "serviceAccount:$ACCOUNT" --role roles/storage.objectUser >/dev/null
 
 has_secret() { g secrets describe "$1" >/dev/null 2>&1; }
