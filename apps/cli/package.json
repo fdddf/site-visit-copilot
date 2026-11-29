@@ -9,7 +9,8 @@
     "genimage": "tsx src/genimage.ts",
     "models": "tsx src/models.ts",
     "visit": "tsx src/visit.ts",
-    "eval": "tsx src/eval.ts"
+    "eval": "tsx src/eval.ts",
+    "listen": "tsx src/listen.ts"
   },
   "dependencies": {
     "@svc/core": "workspace:*"

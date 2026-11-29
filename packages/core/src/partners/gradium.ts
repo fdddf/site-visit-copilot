@@ -34,11 +34,11 @@ export async function transcribeWav(wav: Uint8Array<ArrayBuffer>, language = pro
 }
 
 /** Speak a short text. Returns WAV bytes. */
-export async function synthesizeWav(text: string): Promise<ArrayBuffer> {
+export async function synthesizeWav(text: string, voiceId = process.env.GRADIUM_VOICE_ID || "So1JQqkLvBzUhTIP"): Promise<ArrayBuffer> {
   const res = await fetch(`${base()}/speech/tts`, {
     method: "POST",
     headers: headers("application/json"),
-    body: JSON.stringify({ text, voice_id: process.env.GRADIUM_VOICE_ID || "So1JQqkLvBzUhTIP", output_format: "wav", only_audio: true }),
+    body: JSON.stringify({ text, voice_id: voiceId, output_format: "wav", only_audio: true }),
     signal: AbortSignal.timeout(60_000),
   });
   if (!res.ok) throw new Error(`Gradium text-to-speech failed (${res.status}): ${(await res.text()).slice(0, 200)}`);

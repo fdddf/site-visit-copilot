@@ -14,7 +14,8 @@
     "build": "pnpm --filter @svc/web build",
     "start": "pnpm build && pnpm --filter @svc/server start",
     "dev": "pnpm --filter @svc/web dev",
-    "api": "pnpm --filter @svc/server start"
+    "api": "pnpm --filter @svc/server start",
+    "listen": "pnpm --filter @svc/cli listen"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

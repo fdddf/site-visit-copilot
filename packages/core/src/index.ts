@@ -18,3 +18,4 @@ export * from "./visit.js";
 export * from "./partners/gradium.js";
 export * from "./partners/clickhouse.js";
 export * from "./partners/tavily.js";
+export * from "./intake.js";
