@@ -181,7 +181,7 @@
 
 > Does it work? On our three development visits, it got fifty-one of fifty-three answers, all thirty-one photo slots, and all eight expected risks. Then came the harder test: two new conversations, with the expected answers saved before the model ever saw them. First run? Thirteen out of thirteen.
 
-- **画面：** **Remotion**：三个数字依次出现，再切到 GitHub 上的提交 `f571bf5`，最后突出 13/13。
+- **画面：** **Remotion**：三个数字依次出现，再显示提交 `f571bf5`，最后突出 13/13。有时间的话，再插入 1–2 秒 GitHub 上这次提交的真实画面。
 - **屏幕文字：** `51/53 · 31/31 · 8/8`，**必须加 `Development visits, also used for tuning`**；`13/13 first run`，小字 `2 written conversations`
 - **时间：** 旁白 16.0 秒，停顿 0.7 秒；从第 6479 帧开始，共 502 帧
 
@@ -241,7 +241,26 @@
 | 1:31.8 | `13_proof` | 测试结果 |
 | 1:48.4 | `17_close` | 收尾 |
 
-`13_proof` 里的 `Development visits, also used for tuning` 在短版里**也要保留**。短版旁白没有讲到那 1 处错误，屏幕上要加 `1 wrong fill`。
+`13_proof` 里的 `Development visits, also used for tuning` 在短版里**也要保留**。短版旁白没有讲到那 1 处错误，动画里已经写了 `1 wrong fill`，**不要剪掉**。
+
+## 已经做好的动画
+
+都在 `out/video/animations/` 里，**没有声音**（1920×1080，30 fps）。每个片段的长度和对应旁白完全一样：**把片段开头放在分镜的开始帧，再配上完整旁白就行，不要变速。**带声音的 `preview-with-voice.mp4` 只用来预览，不要剪进成片，否则旁白会重复。
+
+| 片段 | 完整版 `5min/` | 短版 `2min/` |
+|---|---|---|
+| 行业问题 | `02-problem.mp4` | |
+| 工作流 | `02b-workflow.mp4` | |
+| 推销不等于需求 | `09-wish.mp4` | `09-wish.mp4` |
+| 系统架构和主办方技术 | `12a-architecture.mp4` | `12a-architecture-short.mp4` |
+| AI 处理流程 | `12-pipeline.mp4` | `12-pipeline.mp4` |
+| 测试结果 | `13-proof.mp4` | `13-proof.mp4` |
+| 时间价值 | `16-value.mp4` | |
+| 片尾 | `17-close.mp4` | `17-close.mp4` |
+
+**还要录的：** 完整版录 `01`、`03`、`04`、`05`、`06`、`07`、`07b`、`08`、`09b`、`10`、`11`、`14`、`15`、`15b`；短版只用到其中的 `01`、`03`、`07`、`08`。
+
+改过旁白后，先重新生成配音，再进入 `video/animations` 运行 `npm install`（只需一次）和 `./render.sh`。如果旁白里找不到对应的词，或者没说明用重复词里的哪一个，渲染会直接报错。
 
 ## 配音和字幕
 
