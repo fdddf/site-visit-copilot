@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AlertTriangle, Check, CircleDashed, CircleHelp, GitCompareArrows, LockKeyhole, X, type LucideIcon } from "lucide-react";
 import type { Evidence, Flag, ItemStatus, Segment } from "@svc/core";
-import type { Status } from "./api.ts";
+import { api, type Status } from "./api.ts";
 
 export const VISIT_STATUS: Record<Status, string> = {
   scheduled: "Planned", in_progress: "On site", submitted: "Checking", in_review: "Ready to review", needs_field: "Back on site", approved: "Approved",
@@ -45,6 +45,8 @@ export const RULES: Record<string, string> = {
   unclear_photo_vs_speech: "Sources differ and the photo isn't clear enough to decide.",
   low_confidence: "The evidence is too weak to fill this in.",
   speakers_disagree: "Statements in the conversation disagree.",
+  customer_not_confirmed: "Suggested by someone else. The customer hasn't clearly agreed.",
+  customer_declined: "The customer turned this down.",
   sources_combined: "Based on photos and conversation.",
   photo_only: "Based on photos only.",
   conversation_only: "Based on the conversation only.",
@@ -57,26 +59,44 @@ export const RULES: Record<string, string> = {
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const sourceOf = (segmentId: string) => segmentId.slice(0, segmentId.lastIndexOf("_"));
 
-export function Quote({ evidence, segments }: { evidence: Extract<Evidence, { type: "transcript" }>; segments: Segment[] }) {
+/** The original is one click away: hear the sentence, or open the document it was copied from. */
+function Original({ visitId, label, start }: { visitId: string; label: string; start: number }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const url = api.assetUrl(visitId, label);
+  if (label.startsWith("doc")) return <a className="inline-block min-h-8 font-medium text-brand underline" href={url} target="_blank" rel="noreferrer">Open the original</a>;
+  if (!/^(talk|note)\d/.test(label)) return null;
+  return (
+    <audio ref={audio} controls preload="metadata" src={url} aria-label="Recording" className="h-9 w-full max-w-sm"
+      onLoadedMetadata={() => audio.current && (audio.current.currentTime = Math.max(0, start - 1))} />
+  );
+}
+
+export function Quote({ evidence, segments, visitId }: { evidence: Extract<Evidence, { type: "transcript" }>; segments: Segment[]; visitId: string }) {
+  const [open, setOpen] = useState(false);
+  const label = evidence.claimId.slice(0, evidence.claimId.lastIndexOf("_"));
+  const isDocument = label.startsWith("doc");
   const cited = new Set(evidence.segmentIds);
   const hits = segments.filter((s) => cited.has(s.segmentId));
   const context = segments.filter((s) => hits.some((h) => sourceOf(h.segmentId) === sourceOf(s.segmentId) && Math.abs(h.index - s.index) <= 1));
   return (
-    <details className="text-sm">
+    <details className="text-sm" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         “{evidence.quote}”{" "}
         <span className="text-muted">
           {evidence.speakerRole?.replace("_", " ") ?? "unknown speaker"}
-          {evidence.timeSeconds !== undefined && `, ${clock(evidence.timeSeconds)}`}
+          {evidence.timeSeconds !== undefined && !isDocument && `, ${clock(evidence.timeSeconds)}`}
         </span>
       </summary>
-      <ol className="mt-2 space-y-1 rounded-lg bg-canvas p-3">
+      <div className="mt-2 space-y-2 rounded-lg bg-canvas p-3">
+      <ol className="space-y-1">
         {context.map((s) => (
           <li key={s.segmentId} className={cited.has(s.segmentId) ? "font-medium" : "text-muted"}>
-            <span className="tabular-nums">{clock(s.timeSeconds)}</span> {s.speaker}: {s.text}
+            {!isDocument && <><span className="tabular-nums">{clock(s.timeSeconds)}</span> {s.speaker}: </>}{s.text}
           </li>
         ))}
       </ol>
+      {open && <Original visitId={visitId} label={label} start={evidence.timeSeconds ?? 0} />}
+      </div>
     </details>
   );
 }
@@ -127,4 +147,21 @@ export function ActionForm({ onSubmit, submit, children, className = "space-y-4"
 }
 export const Labelled = ({ label, children }: { label: string; children: ReactNode }) => (
   <label className="block space-y-1.5 text-sm font-medium"><span className="block">{label}</span>{children}</label>
+);
+
+/** For secrets that are shown once. */
+export function CopyField({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="space-y-1.5 text-sm">
+      <p className="font-medium">{label}</p>
+      <div className="flex gap-2">
+        <input readOnly aria-label={label} value={value} className="field font-mono" onFocus={(e) => e.target.select()} />
+        <button type="button" className="btn" onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true), () => undefined)}>{copied ? "Copied" : "Copy"}</button>
+      </div>
+    </div>
+  );
+}
+export const CodeInput = ({ label = "Code" }: { label?: string }) => (
+  <Labelled label={label}><input name="code" required autoFocus autoComplete="one-time-code" maxLength={20} className="field text-lg tracking-widest tabular-nums" /></Labelled>
 );

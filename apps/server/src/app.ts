@@ -275,10 +275,16 @@ export function createApp(deps: {
     const asset = (await visits.assets(visit.id)).find((a) => a.id === c.req.param("assetId") || a.label === c.req.param("assetId"));
     if (!asset || asset.kind === "transcript") return c.notFound();
     const bytes = await storage.get(asset.storage_key);
-    // Stored files never change, so the browser may keep them. "private" keeps them out of shared caches.
-    return c.body(bytes, 200, {
-      "Content-Type": asset.mime, "Cache-Control": "private, max-age=3600, immutable",
-    });
+    // Photos never change, so the browser may keep them. "private" keeps them out of shared caches.
+    // Recordings and documents can be deleted, so they aren't kept.
+    const headers = { "Content-Type": asset.mime, "Cache-Control": asset.kind === "photo" ? "private, max-age=3600, immutable" : "no-store", "Accept-Ranges": "bytes" };
+    // Players ask for part of a file to jump to a quote.
+    const range = c.req.header("range")?.match(/^bytes=(\d+)-(\d*)$/);
+    if (!range) return c.body(bytes, 200, headers);
+    const start = Number(range[1]);
+    const end = Math.min(range[2] ? Number(range[2]) : bytes.length - 1, bytes.length - 1);
+    if (start > end) return c.body(null, 416, { "Content-Range": `bytes */${bytes.length}` });
+    return c.body(bytes.slice(start, end + 1), 206, { ...headers, "Content-Range": `bytes ${start}-${end}/${bytes.length}` });
   }
   const assetView = (a: AssetRow) => ({
     id: a.id, kind: a.kind, label: a.label, name: a.name, capturedAt: a.captured_at, slot: a.hint_part_id, taskId: a.task_id,

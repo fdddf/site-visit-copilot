@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowLeft, Camera, Check, ChevronDown, ChevronUp, CircleDashed, Download, Ellipsis, MessageSquareText, Plus, RefreshCw, Undo2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Camera, Check, ChevronDown, ChevronUp, CircleDashed, Download, Ellipsis, MessageSquareText, Paperclip, Plus, RefreshCw, Send } from "lucide-react";
 import type { AnswerItem, AnswerValue, Checklist, Evidence, Flag, ItemResult, ItemStatus, SlotResult } from "@svc/core";
-import { api, ApiError, type Me, type Rule, type Status, type Step, type Team, type Visit } from "./api.ts";
-import { preparePhoto } from "./media.ts";
+import { api, ApiError, type Draft, type Me, type Rule, type Status, type Step, type Team, type Visit } from "./api.ts";
+import { AskDialog, CustomerLink } from "./AskDialog.tsx";
+import { Materials } from "./Materials.tsx";
 import { ActionForm, Labelled, LEVEL, Modal, Quote, RULES, StatusMark, VISIT_STATUS } from "./ui.tsx";
 
 type Slot = { partId: string; title: string; help: string; required: boolean };
 type Entry = { kind: "question"; id: string; item: AnswerItem } | { kind: "photo"; id: string; slot: Slot };
 type Section = { key: string; number: string; block: string; name: string; entries: Entry[] };
-type Request = { kind: Step["kind"]; targetId: string; title: string; instructions: string };
+export type Request = { kind: Step["kind"]; targetId: string; title: string; instructions: string };
 
 /** The checklist in its own order. The helpers in @svc/core need Node, so the browser has its own. */
 function readChecklist(checklist: Checklist): Section[] {
@@ -60,6 +61,8 @@ function groupRisks(flags: Flag[]): Array<{ key: string; level: Flag["level"]; f
 const ACTIVITY: Record<string, string> = {
   "visit.created": "planned the visit", "visit.assigned": "changed the field worker", "visit.details_changed": "changed the details", "asset.added": "added a file", "visit.check_requested": "started a check",
   "visit.submitted": "submitted the visit", "visit.analysed": "finished the analysis", "visit.sent_back": "sent the visit back", "task.skipped": "couldn't do a task",
+  "asset.deleted": "deleted a file", "customer.asked": "asked the customer", "customer.link_renewed": "created a new customer link", "customer.cancelled": "cancelled the customer request",
+  "customer.answered": "sent their answers", "draft.created": "drafted a follow-up", "draft.dismissed": "dismissed a draft",
   "answer.set": "set an answer", "answer.unlocked": "removed their answer", "visit.approved": "approved the visit", "visit.reopened": "reopened the visit",
 };
 
@@ -114,7 +117,7 @@ function EvidencePanel({ visit, evidence }: { visit: Visit; evidence: Evidence[]
   return (
     <div className="space-y-3">
       <PhotoViewer visit={visit} photos={photosOf(evidence)} />
-      {quotes.map((q) => <Quote key={q.claimId} evidence={q} segments={visit.result?.segments ?? []} />)}
+      {quotes.map((q) => <Quote key={q.claimId} visitId={visit.id} evidence={q} segments={visit.result?.segments ?? []} />)}
     </div>
   );
 }
@@ -134,7 +137,7 @@ function AnswerForm({ item, result, onSave, onUnlock }: {
     <div className="space-y-4">
       {isOpen && result.candidates.map((c) => (
         <div key={c.source} className="flex items-center justify-between gap-3 rounded-lg bg-canvas px-3 py-2.5">
-          <p className="text-sm"><span className="text-muted">{c.source === "photo" ? "Photos say" : "Conversation says"}</span><br /><strong>{format(item, c)}</strong></p>
+          <p className="text-sm"><span className="text-muted">{c.source === "photo" ? "Photos say" : c.source === "proposal" ? "Proposed, not confirmed by the customer" : "Conversation says"}</span><br /><strong>{format(item, c)}</strong></p>
           {(item.type !== "Radio" || c.partIds.length === 1) && (
             <button type="button" className="btn" onClick={() => run(() => onSave({ partIds: c.partIds, text: c.text }))}>Use this</button>
           )}
@@ -202,7 +205,7 @@ function Risks({ visit, flags, canLookUp }: { visit: Visit; flags: Flag[]; canLo
                       <dt className="text-muted">Next step</dt><dd>{advice.next}</dd>
                     </dl>
                   )}
-                  {f.evidence.map((e) => e.type === "transcript" && <Quote key={e.claimId} evidence={e} segments={visit.result?.segments ?? []} />)}
+                  {f.evidence.map((e) => e.type === "transcript" && <Quote key={e.claimId} visitId={visit.id} evidence={e} segments={visit.result?.segments ?? []} />)}
                   {canLookUp && RULE_TYPES.has(f.type) && <RuleLookup type={f.type} />}
                 </div>
               );
@@ -212,29 +215,6 @@ function Risks({ visit, flags, canLookUp }: { visit: Visit; flags: Flag[]; canLo
       ))}
       {flags.length === 0 && <li className="text-muted">No risks found in the photos or conversations.</li>}
     </ul>
-  );
-}
-
-function SendBack({ requests, onChange, onSend, onClose }: {
-  requests: Request[]; onChange: (r: Request[]) => void; onSend: () => Promise<void>; onClose: () => void;
-}) {
-  return (
-    <Modal title="Send back to the field worker" onClose={onClose}>
-      <ActionForm submit={`Send ${requests.length} ${requests.length === 1 ? "task" : "tasks"}`} onSubmit={onSend}>
-        <ul className="space-y-4">
-          {requests.map((r) => (
-            <li key={r.targetId} className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <p className="flex items-center gap-2 font-medium">{r.kind === "photo" ? <Camera size={17} aria-hidden /> : <MessageSquareText size={17} aria-hidden />}{r.title}</p>
-                <button type="button" className="text-sm text-muted hover:text-ink" onClick={() => onChange(requests.filter((x) => x !== r))}>Remove</button>
-              </div>
-              <input aria-label={`Instructions for ${r.title}`} placeholder="Instructions for the worker" maxLength={500} className="field" value={r.instructions}
-                onChange={(e) => onChange(requests.map((x) => (x === r ? { ...r, instructions: e.target.value } : x)))} />
-            </li>
-          ))}
-        </ul>
-      </ActionForm>
-    </Modal>
   );
 }
 
@@ -338,8 +318,9 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
   const [chosenView, setView] = useState<string>();
   const [selected, setSelected] = useState("");
   const [requests, setRequests] = useState<Request[]>([]);
-  const [dialog, setDialog] = useState<"send" | "approve" | "activity" | "details">();
-  const [uploading, setUploading] = useState("");
+  const [dialog, setDialog] = useState<"send" | "approve" | "activity" | "details" | "materials">();
+  const [draft, setDraft] = useState<Draft>();
+  const [customerLink, setCustomerLink] = useState("");
   const lastIndex = useRef(0);
   const move = useRef((_: number) => {});
 
@@ -417,28 +398,6 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
     setRequests((all) => (all.some((x) => x.targetId === r.targetId) ? all : [...all, { ...r, instructions }]));
   const isRequested = (targetId: string) => requests.some((r) => r.targetId === targetId);
 
-  async function addPhotos(files: File[]) {
-    setError("");
-    try {
-      for (const [i, file] of files.entries()) {
-        setUploading(`Adding photo ${i + 1} of ${files.length}`);
-        await api.addPhoto(id, await preparePhoto(file));
-      }
-    } catch (e) {
-      setError((e as Error).message);
-    }
-    setUploading("");
-    await api.visit(id).then(setVisit, (e: Error) => setError(e.message));
-  }
-  async function addTranscript(file: File) {
-    let transcript: unknown;
-    try {
-      transcript = JSON.parse(await file.text());
-    } catch {
-      return setError("The transcript file isn't valid JSON");
-    }
-    await run(() => api.addTranscript(id, file.name, transcript));
-  }
   const title = (e: Entry) => (e.kind === "question" ? e.item.title : e.slot.title);
   const detail = (e: Entry) => {
     if (e.kind === "photo") {
@@ -462,13 +421,14 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
           <div className="flex flex-wrap gap-2">
             {editable && (
               <>
-                {requests.length > 0 && <button type="button" className="btn-primary" onClick={() => setDialog("send")}><Undo2 size={17} aria-hidden />Send back ({requests.length})</button>}
+                {requests.length > 0 && <button type="button" className="btn-primary" onClick={() => setDialog("send")}><Send size={17} aria-hidden />Ask for {requests.length} {requests.length === 1 ? "thing" : "things"}</button>}
                 <button type="button" className={openCount || requests.length ? "btn" : "btn-primary"} disabled={!analysis.current || analysis.running} onClick={() => {
                   api.approve(id, false).then(setVisit, (e: ApiError) => (typeof e.data?.openPoints === "number" ? setDialog("approve") : setError(e.message)));
                 }}>{openCount ? `Approve with ${openCount} open` : "Approve"}</button>
               </>
             )}
             {visit.status === "approved" && <a className="btn-primary" href={api.exportUrl(id)} download><Download size={17} aria-hidden />Export checklist</a>}
+            {visit.status !== "approved" && <button type="button" className="btn" onClick={() => setDialog("materials")}><Paperclip size={17} aria-hidden />Materials</button>}
             <MoreMenu>
               {(close) => (
                 <>
@@ -478,12 +438,6 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
                   ) : (
                     <>
                       <button type="button" className={menuItem} onClick={() => { close(); setDialog("details"); }}>Edit details</button>
-                      <label className={menuItem}>Add photos
-                        <input type="file" accept="image/*" multiple className="sr-only" disabled={Boolean(uploading)} onChange={(e) => { const f = [...(e.target.files ?? [])]; close(); if (f.length) void addPhotos(f); }} />
-                      </label>
-                      <label className={menuItem}>Add transcript
-                        <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; close(); if (f) void addTranscript(f); }} />
-                      </label>
                       {visit.result && !analysis.running && <button type="button" className={menuItem} onClick={() => { close(); void run(() => api.act(id, "analyse")); }}>Analyse again</button>}
                     </>
                   )}
@@ -495,20 +449,48 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
         <div className="flex flex-wrap items-center justify-between gap-3">
           <StatusPath status={visit.status} />
           <p role="status" className="flex items-center gap-2 text-sm text-muted">
-            {(analysis.running || uploading) && <RefreshCw size={15} className="animate-spin motion-reduce:animate-none" aria-hidden />}
-            {uploading || (analysis.running ? analysis.progress || "Waiting to start the analysis" : visit.result && !analysis.current ? "New files or answers aren't analysed yet" : "")}
+            {(analysis.running || analysis.reading) && <RefreshCw size={15} className="animate-spin motion-reduce:animate-none" aria-hidden />}
+            {(analysis.reading ? "Reading recordings and documents" : analysis.running ? analysis.progress || "Waiting to start the analysis" : visit.result && !analysis.current ? "New files or answers aren't analysed yet" : "")}
           </p>
         </div>
         {error && <p role="alert" className="text-sm text-risk">{error}</p>}
         {(analysis.failed || analysis.transcriptionFailed) && !analysis.running && (
           <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
-            {analysis.failed ? "The last analysis failed." : "A voice note couldn't be turned into text, so nothing is reported as missing."}
+            {analysis.failed ? "The last analysis failed." : "A recording or document couldn't be read, so nothing is reported as missing. You can try again or delete it under Materials."}
             <button type="button" className="font-semibold underline" onClick={() => void run(() => api.act(id, "analyse"))}>Analyse again</button>
           </p>
         )}
         {visit.status === "needs_field" && (
-          <p className="text-sm">Waiting for {visit.assignee?.name ?? "the field worker"}: {visit.tasks.filter((t) => t.status === "open").map((t) => t.title).join(", ")}</p>
+          <p className="text-sm">Waiting for {visit.assignee?.name ?? "the field worker"}: {visit.tasks.filter((t) => t.status === "open" && !t.request_id).map((t) => t.title).join(", ")}</p>
         )}
+        {visit.customerRequest && visit.status !== "approved" && (
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            {visit.customerRequest.status === "done" ? "The customer has sent their answers."
+              : visit.customerRequest.expired ? "The customer's link has expired." : `Waiting for the customer (${visit.customerRequest.phone}).`}
+            {visit.customerRequest.status === "open" && (
+              <>
+                <button type="button" className="min-h-8 font-medium text-brand hover:underline" onClick={() => {
+                  api.newCustomerLink(id).then((r) => setCustomerLink(location.origin + r.path), (e: Error) => setError(e.message));
+                }}>New link</button>
+                <button type="button" className="min-h-8 font-medium text-risk hover:underline" onClick={() => void run(() => api.cancelCustomer(id))}>Cancel request</button>
+              </>
+            )}
+          </p>
+        )}
+        {editable && visit.drafts.map((d) => (
+          <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-brand-soft px-3 py-2 text-sm">
+            <p className="min-w-0 flex-1"><strong>{d.createdBy}</strong> suggests asking {d.audience === "customer" ? "the customer" : "the field worker"} for {d.tasks.length} {d.tasks.length === 1 ? "thing" : "things"}: {d.reason}</p>
+            <div className="flex gap-2">
+              <button type="button" className="btn" onClick={() => {
+                const titles = new Map(data?.sections.flatMap((s) => s.entries).map((e) => [e.id, title(e)]));
+                setRequests(d.tasks.map((t) => ({ ...t, title: titles.get(t.targetId) ?? (t.kind === "photo" ? "Photo" : "Question") })));
+                setDraft(d);
+                setDialog("send");
+              }}>Review</button>
+              <button type="button" className="btn" onClick={() => void run(() => api.dismissDraft(id, d.id))}>Dismiss</button>
+            </div>
+          </div>
+        ))}
       </header>
 
       {!data || visit.status === "scheduled" || visit.status === "in_progress" ? (
@@ -583,7 +565,7 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
                 {editable && (
                   <button type="button" className="btn" disabled={isRequested(current.id)} onClick={() => request({ kind: current.kind, targetId: current.id, title: title(current) },
                     current.kind === "photo" ? (data.slotById.get(current.id)?.rejected[0]?.reason ?? "") : "")}>
-                    {isRequested(current.id) ? "Added to send back" : <><Plus size={17} aria-hidden />Ask the worker</>}
+                    {isRequested(current.id) ? "Added to your request" : <><Plus size={17} aria-hidden />Ask for this</>}
                   </button>
                 )}
               </article>
@@ -593,12 +575,19 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
       )}
 
       {dialog === "send" && (
-        <SendBack requests={requests} onChange={setRequests} onClose={() => setDialog(undefined)} onSend={async () => {
-          setVisit(await api.sendBack(id, requests.map(({ kind, targetId, instructions }) => ({ kind, targetId, instructions }))));
-          setRequests([]);
-          setDialog(undefined);
-        }} />
+        <AskDialog visit={visit} canText={me.features.sms} draft={draft} requests={requests} onChange={setRequests}
+          onClose={() => { setDialog(undefined); setDraft(undefined); }}
+          onSent={(next, link) => {
+            if (next) setVisit(next);
+            else void api.visit(id).then(setVisit, (e: Error) => setError(e.message));
+            setRequests([]);
+            setDraft(undefined);
+            setDialog(undefined);
+            if (link) setCustomerLink(link);
+          }} />
       )}
+      {customerLink && <CustomerLink link={customerLink} onClose={() => setCustomerLink("")} />}
+      {dialog === "materials" && <Materials visit={visit} onChange={setVisit} onClose={() => setDialog(undefined)} />}
       {dialog === "details" && <EditDetails visit={visit} onClose={() => setDialog(undefined)} onSaved={(v) => { setVisit(v); setDialog(undefined); }} />}
       {dialog === "approve" && (
         <Modal title="Approve with open points?" onClose={() => setDialog(undefined)}>

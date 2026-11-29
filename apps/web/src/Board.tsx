@@ -72,7 +72,10 @@ function PlanVisit({ onClose }: { onClose: () => void }) {
             </select>
           </Labelled>
         </div>
-        <Labelled label="Checklist file (empty: company default)"><input name="checklist" type="file" accept="application/json,.json" className="field" /></Labelled>
+        <details className="text-sm">
+          <summary className="min-h-8 text-muted">Use a different checklist</summary>
+          <Labelled label="Reonic checklist file"><input name="checklist" type="file" accept="application/json,.json" className="field" /></Labelled>
+        </details>
       </ActionForm>
     </Modal>
   );

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { ClipboardCheck, FlaskConical, LogOut, Users } from "lucide-react";
-import { api, ApiError, session, type Me } from "./api.ts";
+import { ClipboardCheck, FlaskConical, LogOut, Settings as SettingsIcon, Users } from "lucide-react";
+import { api, ApiError, session, type CodeStep, type Me } from "./api.ts";
 import { Board } from "./Board.tsx";
 import { Lab } from "./Lab.tsx";
 import { Review } from "./Review.tsx";
+import { Settings } from "./Settings.tsx";
 import { TeamPage } from "./TeamPage.tsx";
 import examplePhoto from "./example.jpg";
-import { ActionForm, Labelled } from "./ui.tsx";
+import { ActionForm, CodeInput, Labelled } from "./ui.tsx";
 
 function SignIn({ onDone }: { onDone: () => void }) {
+  const [step, setStep] = useState<CodeStep>();
   return (
     <main className="grid min-h-dvh md:grid-cols-2">
       <section className="flex flex-col justify-between gap-10 bg-side p-8 text-white md:p-14">
@@ -30,14 +32,28 @@ function SignIn({ onDone }: { onDone: () => void }) {
       </section>
       <section className="flex items-center p-8 md:p-14">
         <div className="w-full max-w-sm space-y-6">
-          <h2 className="text-2xl font-semibold">Sign in</h2>
-          <ActionForm submit="Sign in" onSubmit={async (f) => {
-            await api.login(String(f.get("email")), String(f.get("password")));
-            onDone();
+          {step && (
+            <>
+              <h2 className="text-2xl font-semibold">Enter your code</h2>
+              <p>{step.sent ? `We sent a code to ${step.phone}. It works for 5 minutes.` : "The text message couldn't be sent. Use one of your recovery codes."}</p>
+              <ActionForm key="code" submit="Continue" onSubmit={async (f) => {
+                await api.loginCode(step.challenge, String(f.get("code")));
+                onDone();
+              }}>
+                <CodeInput label={step.sent ? "Code or recovery code" : "Recovery code"} />
+              </ActionForm>
+              <button type="button" className="text-sm font-medium text-brand hover:underline" onClick={() => setStep(undefined)}>Back</button>
+            </>
+          )}
+          {!step && <h2 className="text-2xl font-semibold">Sign in</h2>}
+          {!step && <ActionForm key="password" submit="Sign in" onSubmit={async (f) => {
+            const next = await api.login(String(f.get("email")), String(f.get("password")));
+            if ("challenge" in next) setStep(next);
+            else onDone();
           }}>
             <Labelled label="Email"><input name="email" type="email" required autoComplete="username" className="field" /></Labelled>
             <Labelled label="Password"><input name="password" type="password" required autoComplete="current-password" className="field" /></Labelled>
-          </ActionForm>
+          </ActionForm>}
         </div>
       </section>
     </main>
@@ -75,6 +91,7 @@ const NAV = [
   { hash: "#/visits", label: "Visits", icon: ClipboardCheck },
   { hash: "#/team", label: "Team", icon: Users },
   { hash: "#/quality", label: "Quality", icon: FlaskConical },
+  { hash: "#/settings", label: "Settings", icon: SettingsIcon },
 ];
 
 export function App() {
@@ -118,6 +135,7 @@ export function App() {
       {visitId ? <Review key={visitId} id={visitId} me={me} changes={changes} />
         : hash.startsWith("#/team") ? <TeamPage changes={changes} />
         : hash.startsWith("#/quality") ? <Lab />
+        : hash.startsWith("#/settings") ? <Settings me={me} reload={load} />
         : <Board changes={changes} />}
     </div>
   );
