@@ -1,40 +1,44 @@
 import { createHash } from "node:crypto";
 import {
-  answerItems, imageSlots, MIN_SLOT_CONFIDENCE, type AnswerValue, type Checklist, type HumanLock, type PipelineResult, type Stage1Result, type Transcript,
+  answerItems, imageSlots, MAX_INLINE_BYTES, MIN_SLOT_CONFIDENCE, type AnswerValue, type Checklist, type HumanLock, type PipelineResult, type Stage1Result, type Transcript,
 } from "@svc/core";
 import type { Actor } from "./auth.js";
 import { json, type Db, type Sql } from "./db.js";
+import { DomainError } from "./errors.js";
+import { queueWebhooks } from "./webhooks.js";
 import type { Storage } from "./storage.js";
-import { imageType, isWav } from "./validate.js";
+import { audioType, documentType, imageType, isWav } from "./validate.js";
+
+export { DomainError };
 
 export type Status = "scheduled" | "in_progress" | "submitted" | "in_review" | "needs_field" | "approved";
 export type VisitRow = {
   id: string; org_id: string; checklist: Checklist; customer_name: string; address: string; scheduled_at: string;
   assignee_id: string | null; assignee_name: string | null; status: Status; version: number; result: PipelineResult | null;
-  result_version: number | null; approved_at: string | null; updated_at: string;
+  result_version: number | null; external_id: string | null; approved_at: string | null; updated_at: string;
 };
 export type PhotoCheck = { verdict: "ok" | "retake" | "wrong_subject"; message: string; caption: string; fits: string[] };
+/** Recording a private conversation needs everyone's agreement. */
+export type Consent = { confirmedAt: string; confirmedBy: string };
 export type AssetRow = {
-  id: string; visit_id: string; kind: "photo" | "voice" | "transcript"; label: string; name: string; sha256: string; mime: string; bytes: number;
+  id: string; visit_id: string; kind: "photo" | "voice" | "conversation" | "document" | "transcript"; consent: Consent | null; created_by: string | null; label: string; name: string; sha256: string; mime: string; bytes: number;
   storage_key: string; captured_at: string; hint_part_id: string | null; task_id: string | null; transcript: Transcript | null; check_result: PhotoCheck | null;
 };
 export type TaskRow = {
-  id: string; visit_id: string; kind: "photo" | "question"; part_id: string | null; item_id: string | null;
+  id: string; visit_id: string; request_id: string | null; kind: "photo" | "question"; part_id: string | null; item_id: string | null;
   title: string; instructions: string; status: "open" | "done" | "cancelled"; created_at: string;
 };
+export type TaskInput = { kind: TaskRow["kind"]; targetId: string; instructions: string };
+export type DraftRow = { id: string; visit_id: string; created_by: string; audience: "field" | "customer"; reason: string; tasks: TaskInput[]; status: string; created_at: string };
 export type AnswerRow = HumanLock & { item_id: string };
 export type JobKind = "analyse" | "check_photo" | "transcribe";
 
-/** An expected problem with a message for the user. `data` lets a client react, e.g. upload what is missing. */
-export class DomainError extends Error {
-  constructor(public status: 400 | 403 | 404 | 409, message: string, public data: Record<string, unknown> = {}) {
-    super(message);
-  }
-}
-
 export const MAX_PHOTOS = 80;
+const MAX_PER_CUSTOMER_TASK = 5;
+const LABEL: Record<Exclude<AssetRow["kind"], "photo">, string> = { voice: "note", conversation: "talk", document: "doc", transcript: "t" };
+const EDITABLE: Status[] = ["scheduled", "in_progress", "needs_field", "submitted", "in_review"];
 const VISIT = `v.id, v.org_id, v.checklist, v.customer_name, v.address, v.scheduled_at, v.assignee_id, u.name AS assignee_name, v.status,
-  v.version, v.result, v.result_version, v.approved_at, v.updated_at`;
+  v.version, v.result, v.result_version, v.external_id, v.approved_at, v.updated_at`;
 
 export async function emit(sql: Sql, orgId: string, visitId: string | null, actor: string, type: string, data: object = {}) {
   await sql.query("INSERT INTO events (org_id, visit_id, actor, type, data) VALUES ($1, $2, $3, $4, $5)", [orgId, visitId, actor, type, json(data)]);
@@ -81,6 +85,17 @@ export function nextSteps(visit: Pick<VisitRow, "checklist" | "result">): NextSt
   return [...photos, ...questions];
 }
 
+/** Looks up what a task is about, and refuses targets that aren't in this checklist. */
+export function taskTitles(checklist: Checklist) {
+  const slots = new Map(imageSlots(checklist).map((s) => [s.partId, s.partTitle || s.itemTitle]));
+  const items = new Map(answerItems(checklist).map((i) => [i.itemId, i.title]));
+  return (t: Pick<TaskInput, "kind" | "targetId">): string => {
+    const title = (t.kind === "photo" ? slots : items).get(t.targetId);
+    if (title === undefined) throw new DomainError(400, "Unknown photo slot or question");
+    return title;
+  };
+}
+
 export class Visits {
   constructor(private db: Db, private storage: Storage) {}
 
@@ -114,16 +129,24 @@ export class Visits {
       [visitId],
     );
 
-  async create(actor: Actor, v: { checklist: Checklist; customerName: string; address: string; scheduledAt: string; assigneeId: string | null }): Promise<string> {
-    this.requirePlanner(actor);
+  async create(
+    actor: Actor, v: { checklist: Checklist; customerName: string; address: string; scheduledAt: string; assigneeId: string | null; externalId?: string },
+  ): Promise<{ id: string; created: boolean }> {
+    if (actor.role !== "integration") this.requirePlanner(actor);
     return this.db.tx(async (sql) => {
+      // A system that retries with the same project id gets the visit it already created.
+      if (v.externalId) {
+        await sql.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`visit:${actor.orgId}:${v.externalId}`]);
+        const [found] = await sql.query<{ id: string }>("SELECT id FROM visits WHERE org_id = $1 AND external_id = $2", [actor.orgId, v.externalId]);
+        if (found) return { id: found.id, created: false };
+      }
       await this.checkAssignee(sql, actor, v.assigneeId);
       const [row] = await sql.query<{ id: string }>(
-        "INSERT INTO visits (org_id, checklist, customer_name, address, scheduled_at, assignee_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-        [actor.orgId, json(v.checklist), v.customerName, v.address, v.scheduledAt, v.assigneeId],
+        "INSERT INTO visits (org_id, checklist, customer_name, address, scheduled_at, assignee_id, external_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        [actor.orgId, json(v.checklist), v.customerName, v.address, v.scheduledAt, v.assigneeId, v.externalId ?? null],
       );
       await emit(sql, actor.orgId, row!.id, actor.name, "visit.created");
-      return row!.id;
+      return { id: row!.id, created: true };
     });
   }
 
@@ -138,23 +161,24 @@ export class Visits {
 
   async updateDetails(actor: Actor, id: string, v: { customerName: string; address: string; scheduledAt: string }): Promise<void> {
     this.requirePlanner(actor);
-    await this.change(actor, id, ["scheduled", "in_progress", "needs_field", "submitted", "in_review"], async (sql) => {
+    await this.change(actor, id, EDITABLE, async (sql) => {
       await sql.query("UPDATE visits SET customer_name = $2, address = $3, scheduled_at = $4, updated_at = now() WHERE id = $1", [id, v.customerName, v.address, v.scheduledAt]);
       return { type: "visit.details_changed" };
     });
   }
 
   /**
-   * Stores one photo, recording or transcript. Safe to repeat: the id comes from the phone, so a retry after a
+   * Stores one photo, recording, document or transcript. Safe to repeat: the id comes from the phone, so a retry after a
    * lost response finds the first upload, and the same id with different content is refused.
    */
   async addAsset(
     actor: Actor, visitId: string,
-    a: { id: string; kind: AssetRow["kind"]; name: string; bytes: Uint8Array<ArrayBuffer>; sha256?: string; capturedAt: string; hintPartId?: string | null; taskId?: string | null; transcript?: Transcript },
+    a: { id: string; kind: AssetRow["kind"]; name: string; bytes: Uint8Array<ArrayBuffer>; sha256?: string; capturedAt: string; hintPartId?: string | null; taskId?: string | null; transcript?: Transcript; consentAt?: string },
   ): Promise<{ asset: AssetRow; created: boolean }> {
     const sha256 = createHash("sha256").update(a.bytes).digest("hex");
     if (a.sha256 && a.sha256.toLowerCase() !== sha256) throw new DomainError(400, "The upload was damaged on the way. Please send it again.");
     const type = this.detectType(a.kind, a.bytes);
+    if (a.kind === "conversation" && !a.consentAt) throw new DomainError(400, "Everyone who can be heard has to agree to the recording first");
     const visit = await this.get(actor, visitId);
 
     const existing = async (sql: Sql) => {
@@ -174,26 +198,60 @@ export class Visits {
       const v = await this.get(actor, visitId, sql, true); // the lock also makes label numbers unique
       const again = await existing(sql);
       if (again) return { asset: again, created: false };
-      const open: Status[] = actor.role === "field" ? ["scheduled", "in_progress", "needs_field"] : ["scheduled", "in_progress", "needs_field", "submitted", "in_review"];
+      const open: Status[] = actor.role === "field" ? ["scheduled", "in_progress", "needs_field"] : EDITABLE;
       if (!open.includes(v.status)) throw new DomainError(409, "This visit no longer accepts uploads", { status: v.status });
-      if (a.taskId && !(await sql.query("SELECT 1 FROM tasks WHERE id = $1 AND visit_id = $2", [a.taskId, visitId])).length) throw new DomainError(400, "Unknown task");
+      if (a.taskId || actor.role === "customer") {
+        // Customers can only answer the open tasks of their own request, and field workers only their own tasks.
+        const [task] = await sql.query<{ files: number }>(
+          `SELECT (SELECT count(*)::int FROM assets a WHERE a.task_id = t.id) AS files FROM tasks t LEFT JOIN customer_requests r ON r.id = t.request_id
+           WHERE t.id = $1 AND t.visit_id = $2 AND t.request_id IS NOT DISTINCT FROM $3::uuid AND (r.id IS NULL OR (r.status = 'open' AND r.expires_at > now()))`,
+          [a.taskId ?? null, visitId, actor.requestId ?? null],
+        );
+        if (!task) throw new DomainError(actor.role === "customer" ? 409 : 400, "This request is no longer open");
+        if (actor.role === "customer" && task.files >= MAX_PER_CUSTOMER_TASK) throw new DomainError(409, "That's enough for this point, thank you");
+      }
 
-      const [count] = await sql.query<{ n: number }>("SELECT count(*)::int AS n FROM assets WHERE visit_id = $1 AND kind = $2", [visitId, a.kind]);
-      const n = count!.n + 1;
-      if (a.kind === "photo" && n > MAX_PHOTOS) throw new DomainError(409, `A visit can have at most ${MAX_PHOTOS} photos`);
-      const label = a.kind === "photo" ? `photo_${String(n).padStart(3, "0")}` : a.kind === "voice" ? `note${n}` : `t${n}`;
+      const [count] = await sql.query<{ stored: number; ever: number }>(
+        `SELECT (SELECT count(*)::int FROM assets WHERE visit_id = $1 AND kind = $2) AS stored,
+                (SELECT count(*)::int FROM events WHERE visit_id = $1 AND type = 'asset.added' AND data->>'kind' = $2) AS ever`, [visitId, a.kind],
+      );
+      if (a.kind === "photo" && count!.stored >= MAX_PHOTOS) throw new DomainError(409, `A visit can have at most ${MAX_PHOTOS} photos`);
+      // Counting every file ever added means a deleted file's label is never given to a new one.
+      const n = count!.ever + 1;
+      const label = a.kind === "photo" ? `photo_${String(n).padStart(3, "0")}` : `${LABEL[a.kind]}${n}`;
       const [asset] = await sql.query<AssetRow>(
-        `INSERT INTO assets (id, visit_id, kind, label, name, sha256, mime, bytes, storage_key, captured_at, hint_part_id, task_id, transcript, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
-        [a.id, visitId, a.kind, label, a.name.slice(0, 120), sha256, type.mime, a.bytes.length, key, a.capturedAt, a.hintPartId ?? null, a.taskId ?? null, json(a.transcript), actor.userId],
+        `INSERT INTO assets (id, visit_id, kind, label, name, sha256, mime, bytes, storage_key, captured_at, hint_part_id, task_id, transcript, created_by, consent)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
+        [a.id, visitId, a.kind, label, a.name.slice(0, 120), sha256, type.mime, a.bytes.length, key, a.capturedAt, a.hintPartId ?? null, a.taskId ?? null, json(a.transcript), actor.userId || null,
+          json(a.kind === "conversation" ? { confirmedAt: a.consentAt, confirmedBy: actor.name } satisfies Partial<Consent> : null)],
       );
       await sql.query("UPDATE visits SET version = version + 1, updated_at = now(), status = CASE WHEN status = 'scheduled' THEN 'in_progress' ELSE status END WHERE id = $1", [visitId]);
       if (a.kind === "photo") await enqueue(sql, "check_photo", visitId, a.id);
-      if (a.kind === "voice") await enqueue(sql, "transcribe", visitId, a.id);
+      if (a.kind === "voice" || a.kind === "conversation" || a.kind === "document") await enqueue(sql, "transcribe", visitId, a.id);
       if (v.status === "submitted" || v.status === "in_review") await enqueue(sql, "analyse", visitId);
       await emit(sql, v.org_id, visitId, actor.name, "asset.added", { label, kind: a.kind });
       return { asset: asset!, created: true };
     });
+  }
+
+  /**
+   * Deletes a recording or document, for example when someone withdraws their agreement. The analysis quotes it,
+   * so the whole result goes too and is made again without it.
+   */
+  async deleteAsset(actor: Actor, id: string, assetId: string): Promise<void> {
+    let key = "";
+    await this.change(actor, id, actor.role === "field" ? ["scheduled", "in_progress", "needs_field"] : EDITABLE, async (sql, visit) => {
+      const [asset] = await sql.query<AssetRow>(
+        `DELETE FROM assets WHERE id = $1 AND visit_id = $2 AND kind IN ('conversation', 'document', 'voice') AND ($3::uuid IS NULL OR created_by = $3) RETURNING *`,
+        [assetId, id, actor.role === "field" ? actor.userId : null],
+      );
+      if (!asset) throw new DomainError(404, "This file can't be deleted");
+      key = asset.storage_key;
+      await sql.query("UPDATE visits SET version = version + 1, result = NULL, result_version = NULL, updated_at = now() WHERE id = $1", [id]);
+      if (visit.status === "submitted" || visit.status === "in_review" || visit.result) await enqueue(sql, "analyse", id);
+      return { type: "asset.deleted", data: { label: asset.label, kind: asset.kind } };
+    });
+    await this.storage.remove(key);
   }
 
   /** Runs the full analysis without submitting, so the worker can see what is still missing. */
@@ -219,10 +277,10 @@ export class Visits {
       if (visit.status === "submitted" || visit.status === "in_review") return;
       if (visit.status !== "in_progress" && visit.status !== "needs_field") throw new DomainError(409, "This visit can't be submitted now", { status: visit.status });
       if (!assets.length) throw new DomainError(409, "There is nothing to submit yet");
-      const open = (await this.tasks(id, sql)).filter((t) => t.status === "open");
+      const open = (await this.tasks(id, sql)).filter((t) => t.status === "open" && !t.request_id);
       const untouched = open.filter((t) => !assets.some((a) => a.task_id === t.id));
       if (untouched.length) throw new DomainError(409, `${untouched.length} task(s) are still open`, { openTasks: untouched.map((t) => t.id) });
-      await sql.query("UPDATE tasks SET status = 'done', closed_at = now() WHERE visit_id = $1 AND status = 'open'", [id]);
+      await sql.query("UPDATE tasks SET status = 'done', closed_at = now() WHERE visit_id = $1 AND status = 'open' AND request_id IS NULL", [id]);
       await sql.query("UPDATE visits SET status = 'submitted', updated_at = now() WHERE id = $1", [id]);
       await enqueue(sql, "analyse", id);
       await emit(sql, visit.org_id, id, actor.name, "visit.submitted", { files: assets.length });
@@ -232,36 +290,68 @@ export class Visits {
   async skipTask(actor: Actor, visitId: string, taskId: string, reason: string): Promise<void> {
     await this.change(actor, visitId, ["needs_field"], async (sql) => {
       const [task] = await sql.query<TaskRow>(
-        "UPDATE tasks SET status = 'cancelled', closed_at = now() WHERE id = $1 AND visit_id = $2 AND status = 'open' RETURNING *", [taskId, visitId],
+        "UPDATE tasks SET status = 'cancelled', closed_at = now() WHERE id = $1 AND visit_id = $2 AND status = 'open' AND request_id IS NULL RETURNING *", [taskId, visitId],
       );
       if (!task) throw new DomainError(409, "This task is no longer open");
       return { type: "task.skipped", data: { title: task.title, reason } };
     });
   }
 
-  async sendBack(actor: Actor, id: string, tasks: Array<{ kind: TaskRow["kind"]; targetId: string; instructions: string }>): Promise<void> {
+  async sendBack(actor: Actor, id: string, tasks: TaskInput[], draftId?: string): Promise<void> {
     this.requirePlanner(actor);
     await this.change(actor, id, ["in_review"], async (sql, visit) => {
       if (!visit.assignee_id) throw new DomainError(409, "Assign a field worker first");
-      if (!tasks.length) throw new DomainError(400, "Add at least one task");
-      const slots = new Map(imageSlots(visit.checklist).map((s) => [s.partId, s.partTitle || s.itemTitle]));
-      const items = new Map(answerItems(visit.checklist).map((i) => [i.itemId, i.title]));
-      for (const t of tasks) {
-        const title = (t.kind === "photo" ? slots : items).get(t.targetId);
-        if (!title) throw new DomainError(400, "Unknown photo slot or question");
-        await sql.query("INSERT INTO tasks (visit_id, kind, part_id, item_id, title, instructions, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7)", [
-          id, t.kind, t.kind === "photo" ? t.targetId : null, t.kind === "question" ? t.targetId : null, title, t.instructions, actor.userId,
-        ]);
-      }
+      await this.addTasks(sql, actor, visit, tasks, null);
+      if (draftId) await this.closeDraft(sql, id, draftId, "used");
       await sql.query("UPDATE visits SET status = 'needs_field', updated_at = now() WHERE id = $1", [id]);
       return { type: "visit.sent_back", data: { tasks: tasks.length } };
     });
   }
 
+  /** `requestId` is set for tasks the customer gets instead of the field worker. */
+  async addTasks(sql: Sql, actor: Actor, visit: VisitRow, tasks: TaskInput[], requestId: string | null): Promise<void> {
+    if (!tasks.length) throw new DomainError(400, "Add at least one task");
+    const title = taskTitles(visit.checklist);
+    for (const t of tasks) {
+      await sql.query("INSERT INTO tasks (visit_id, kind, part_id, item_id, title, instructions, created_by, request_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", [
+        visit.id, t.kind, t.kind === "photo" ? t.targetId : null, t.kind === "question" ? t.targetId : null, title(t), t.instructions, actor.userId, requestId,
+      ]);
+    }
+  }
+
+  // ---- Follow-ups suggested by an AI assistant. They change nothing until a planner sends them.
+  drafts = (visitId: string) => this.db.query<DraftRow>("SELECT * FROM drafts WHERE visit_id = $1 AND status = 'open' ORDER BY created_at", [visitId]);
+  async addDraft(actor: Actor, id: string, d: { audience: DraftRow["audience"]; reason: string; tasks: TaskInput[] }): Promise<string> {
+    let draftId = "";
+    await this.change(actor, id, ["in_review"], async (sql, visit) => {
+      const title = taskTitles(visit.checklist);
+      for (const t of d.tasks) title(t); // refuses unknown targets
+      const [open] = await sql.query<{ n: number }>("SELECT count(*)::int AS n FROM drafts WHERE visit_id = $1 AND status = 'open'", [id]);
+      if (open!.n >= 5) throw new DomainError(409, "There are already five open drafts for this visit");
+      const [row] = await sql.query<{ id: string }>("INSERT INTO drafts (visit_id, created_by, audience, reason, tasks) VALUES ($1, $2, $3, $4, $5) RETURNING id", [
+        id, actor.name, d.audience, d.reason, json(d.tasks),
+      ]);
+      draftId = row!.id;
+      return { type: "draft.created", data: { tasks: d.tasks.length, audience: d.audience } };
+    });
+    return draftId;
+  }
+  async dismissDraft(actor: Actor, id: string, draftId: string): Promise<void> {
+    this.requirePlanner(actor);
+    await this.change(actor, id, EDITABLE, async (sql) => {
+      await this.closeDraft(sql, id, draftId, "dismissed");
+      return { type: "draft.dismissed" };
+    });
+  }
+  async closeDraft(sql: Sql, visitId: string, draftId: string, status: "used" | "dismissed"): Promise<void> {
+    const done = await sql.query("UPDATE drafts SET status = $3 WHERE id = $1 AND visit_id = $2 AND status = 'open' RETURNING id", [draftId, visitId, status]);
+    if (!done.length) throw new DomainError(409, "This draft is no longer open");
+  }
+
   /** value undefined removes the planner's answer, null means deliberately empty. */
   async setAnswer(actor: Actor, id: string, itemId: string, value: AnswerValue | null | undefined): Promise<void> {
     this.requirePlanner(actor);
-    await this.change(actor, id, ["in_progress", "needs_field", "submitted", "in_review"], async (sql, visit) => {
+    await this.change(actor, id, EDITABLE.slice(1), async (sql, visit) => {
       if (value === undefined) await sql.query("DELETE FROM answers WHERE visit_id = $1 AND item_id = $2", [id, itemId]);
       else {
         // "Seen" is what the planner's screen was based on, not uploads that are still being analysed.
@@ -287,9 +377,14 @@ export class Visits {
       if ([...items, ...slots].some((x) => x.status === "stage_error")) throw new DomainError(409, "Part of the analysis failed. Run it again before approving.");
       const conflicts = items.filter((i) => !i.lockedByHuman && i.status === "conflict").length;
       const alerts = items.filter((i) => i.revalidationAlert).length;
-      const open = conflicts + alerts + nextSteps(visit).length;
+      const waiting = (await this.tasks(id, sql)).filter((t) => t.status === "open").length;
+      const open = conflicts + alerts + nextSteps(visit).length + waiting;
       if (open && !acceptOpen) throw new DomainError(409, `${open} point(s) are still open`, { openPoints: open });
       await sql.query("UPDATE visits SET status = 'approved', approved_by = $2, approved_at = now(), updated_at = now() WHERE id = $1", [id, actor.userId]);
+      // The customer's link stops working, so nothing can arrive after the approval.
+      await sql.query("UPDATE customer_requests SET status = 'cancelled', session_hash = NULL WHERE visit_id = $1 AND status = 'open'", [id]);
+      await sql.query("UPDATE tasks SET status = 'cancelled', closed_at = now() WHERE visit_id = $1 AND status = 'open'", [id]);
+      await queueWebhooks(sql, await this.get(actor, id, sql), await this.assets(id, sql));
       return { type: "visit.approved", data: { openPoints: open } };
     });
   }
@@ -302,7 +397,7 @@ export class Visits {
     });
   }
 
-  private async change(
+  async change(
     actor: Actor, id: string, allowed: Status[],
     fn: (sql: Sql, visit: VisitRow) => Promise<{ type: string; data?: object }>,
   ) {
@@ -313,8 +408,8 @@ export class Visits {
       await emit(sql, visit.org_id, id, actor.name, event.type, event.data);
     });
   }
-  private requirePlanner(actor: Actor) {
-    if (actor.role === "field") throw new DomainError(403, "Only planners can do this");
+  requirePlanner(actor: Actor) {
+    if (actor.role !== "planner" && actor.role !== "admin") throw new DomainError(403, "Only planners can do this");
   }
   private async checkAssignee(sql: Sql, actor: Actor, assigneeId: string | null) {
     if (assigneeId && !(await sql.query("SELECT 1 FROM users WHERE id = $1 AND org_id = $2 AND role = 'field'", [assigneeId, actor.orgId])).length)
@@ -322,6 +417,12 @@ export class Visits {
   }
   private detectType(kind: AssetRow["kind"], bytes: Uint8Array): { ext: string; mime: string } {
     if (kind === "transcript") return { ext: ".json", mime: "application/json" };
+    if (kind === "conversation" || kind === "document") {
+      const found = kind === "conversation" ? audioType(bytes) : documentType(bytes);
+      if (!found) throw new DomainError(400, kind === "conversation" ? "Recordings must be M4A, MP3, WAV, OGG, FLAC or WebM files" : "Documents must be PDF, JPEG, PNG, WebP or plain text files");
+      if (bytes.length > MAX_INLINE_BYTES) throw new DomainError(400, "This file is too large. The limit is 14 MB.");
+      return found;
+    }
     const type = kind === "photo" ? imageType(bytes) : isWav(bytes) ? { ext: ".wav", mime: "audio/wav" } : undefined;
     if (!type) throw new DomainError(400, kind === "photo" ? "Only JPEG, PNG and WebP photos are supported" : "Recordings must be WAV files");
     return type;

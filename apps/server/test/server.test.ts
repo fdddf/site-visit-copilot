@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadChecklist, type PipelineResult, type runPipeline } from "@svc/core";
-import { createApp, spokenSteps } from "../src/app.js";
+import { loadChecklist, stageModelsFromEnv, type PipelineResult, type runPipeline } from "@svc/core";
+import { createApp } from "../src/app.js";
+import { spokenSteps } from "../src/speech.js";
 import { createPairingCode, hashPassword, RateLimit, type Actor } from "../src/auth.js";
 import { openDb, type Db } from "../src/db.js";
 import { exportVisit } from "../src/export.js";
@@ -44,10 +45,10 @@ beforeEach(async () => {
   tom = await user(a, "Tom", "field");
   eva = await user(a, "Eva", "field");
   stranger = await user(await org("B"), "Sam", "planner");
-  app = createApp({ db, storage, visits, defaultChecklist: async () => checklist, evalFile: "none", webDir: dir, secureCookies: false, trustProxy: false });
+  app = createApp({ db, storage, visits, defaultChecklist: async () => checklist, evalFile: "none", webDir: dir, secureCookies: false, trustProxy: false, models: stageModelsFromEnv({}) });
 });
 
-const newVisit = () => visits.create(planner, { checklist, customerName: "C", address: "", scheduledAt: now(), assigneeId: tom.userId });
+const newVisit = async () => (await visits.create(planner, { checklist, customerName: "C", address: "", scheduledAt: now(), assigneeId: tom.userId })).id;
 const photo = (visitId: string, o: Partial<Parameters<Visits["addAsset"]>[2]> = {}, actor = tom) =>
   visits.addAsset(actor, visitId, { id: randomUUID(), kind: "photo", name: "p.jpg", bytes: JPEG(), capturedAt: now(), ...o });
 const domain = (status: number) => (e: unknown) => e instanceof DomainError && e.status === status;

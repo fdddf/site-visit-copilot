@@ -9,44 +9,51 @@ import { secureHeaders } from "hono/secure-headers";
 import { streamSSE } from "hono/streaming";
 import { z, ZodError } from "zod";
 import {
-  answerItems, clickhouseConfigured, gradiumConfigured, hasRuleLookup, imageSlots, labReport, lookupRules, synthesizeWav, tavilyConfigured,
-  type Checklist, type RuleSource,
+  answerItems, clickhouseConfigured, gradiumConfigured, hasRuleLookup, imageSlots, isDocumentPhoto, labReport, lookupRules, tavilyConfigured,
+  type Checklist, type RuleSource, type SmsVerifier, type StageModels,
 } from "@svc/core";
 import {
-  createPairingCode, deviceActor, login, logout, pairDevice, PAIRING_MINUTES, RateLimit, SESSION_HOURS, sessionActor, type Actor,
+  checkLogin, checkPassword, createPairingCode, createRecoveryCodes, createSession, deviceActor, hashToken, logout, pairDevice, PAIRING_MINUTES, RateLimit,
+  SESSION_HOURS, sessionActor, useRecoveryCode, type Actor,
 } from "./auth.js";
+import { CUSTOMER_SESSION_MINUTES, Customers } from "./customers.js";
 import type { Db } from "./db.js";
 import { exportVisit } from "./export.js";
+import { createMcp, visitDetails, visitSummary } from "./mcp.js";
+import { Speech, speechKey, spokenCheck, spokenShot, spokenSteps } from "./speech.js";
 import type { Storage } from "./storage.js";
-import { imageType, parseAnswer, parseChecklist, parseTranscript } from "./validate.js";
-import { DomainError, nextSteps, type AssetRow, type NextStep, type Visits } from "./visits.js";
+import { createApiToken, integration, type Integration, requireScope, SCOPES } from "./tokens.js";
+import { audioType, documentType, imageType, parseAnswer, parseChecklist, parseTranscript } from "./validate.js";
+import { maskPhone, parsePhone, Verifications } from "./verify.js";
+import { DomainError, nextSteps, type AssetRow, type Visits } from "./visits.js";
+import { newWebhookSecret, parseWebhookUrl } from "./webhooks.js";
 
 const MB = 1024 * 1024;
 const COOKIE = "svc_session";
-type Env = { Variables: { actor: Actor } };
+const CUSTOMER_COOKIE = "svc_customer";
+type Env = { Variables: { actor: Actor; integration: Integration } };
 const uuid = z.uuid();
 const text = (max: number) => z.string().trim().min(1).max(max);
-
-/** Read aloud in the customer's home, so it names open photos and questions, never hazards or costs. */
-export function spokenSteps(analysed: boolean, steps: NextStep[]): string {
-  if (!analysed) return "This visit has not been checked yet.";
-  if (!steps.length) return "Everything is covered. You can finish the visit.";
-  const names = (filter: (s: NextStep) => boolean) => [...new Set(steps.filter(filter).map((s) => s.title.replace(/\s*\(.*?\)/g, "")))].slice(0, 5).join(", ");
-  const missing = names((s) => s.kind === "photo" && !s.retake);
-  const retake = names((s) => s.kind === "photo" && s.retake);
-  const ask = names((s) => s.kind === "question");
-  return [missing && `Photos still missing: ${missing}.`, retake && `Please retake: ${retake}.`, ask && `Please ask about: ${ask}.`].filter(Boolean).join(" ");
-}
 
 export function createApp(deps: {
   db: Db; storage: Storage; visits: Visits; defaultChecklist: () => Promise<Checklist | undefined>;
   evalFile: string; webDir: string; secureCookies: boolean; trustProxy: boolean; eventPollMs?: number;
+  models: StageModels; sms?: SmsVerifier;
+  /** Replaced in tests. */
+  speech?: Speech; isDocument?: typeof isDocumentPhoto;
 }) {
   const { db, storage, visits } = deps;
   const app = new Hono<Env>();
   const loginLimit = new RateLimit(10, 10 * 60_000);
   const pairLimit = new RateLimit(10, 10 * 60_000);
+  const customerLimit = new RateLimit(60, 10 * 60_000);
+  const speechLimit = new RateLimit(120, 10 * 60_000);
   const rules = new Map<string, RuleSource[]>();
+  const verifications = new Verifications(db, deps.sms);
+  const customers = new Customers(db, visits, verifications);
+  const speech = deps.speech ?? new Speech(storage);
+  const speaks = () => deps.speech !== undefined || gradiumConfigured();
+  const mcp = createMcp(visits);
 
   app.use(
     secureHeaders({
@@ -95,10 +102,30 @@ export function createApp(deps: {
     const input = await body(c, z.object({ email: z.string().max(200), password: z.string().max(200) }));
     if (!loginLimit.allow(`ip:${clientIp(c)}`) || !loginLimit.allow(`email:${input.email.trim().toLowerCase()}`))
       return c.json({ error: "Too many attempts. Please wait ten minutes." }, 429);
-    const session = await login(db, input.email, input.password);
-    if (!session) return c.json({ error: "Email or password is wrong" }, 401);
+    const user = await checkLogin(db, input.email, input.password);
+    if (!user) return c.json({ error: "Email or password is wrong" }, 401);
+    if (user.phone) {
+      const { challenge, sent } = await verifications.start("login", user.actor.userId, user.phone);
+      return c.json({ challenge, sent, phone: maskPhone(user.phone) });
+    }
+    return signIn(c, user.actor.userId);
+  });
+  const signIn = async (c: Context, userId: string) => {
+    const session = await createSession(db, userId);
     setCookie(c, COOKIE, session.token, { httpOnly: true, sameSite: "Strict", secure: deps.secureCookies, path: "/", maxAge: SESSION_HOURS * 3600 });
     return c.json({ name: session.actor.name, role: session.actor.role });
+  };
+  const codeInput = z.object({ challenge: z.string().max(100), code: z.string().trim().min(4).max(20) });
+  app.post("/api/login/code", bodyLimit({ maxSize: 4096 }), async (c) => {
+    const { challenge, code } = await body(c, codeInput);
+    if (!loginLimit.allow(`code:${clientIp(c)}`)) return c.json({ error: "Too many attempts. Please wait ten minutes." }, 429);
+    const row = await verifications.attempt(challenge, ["login"]);
+    // Recovery codes are longer than text-message codes and contain letters.
+    if (/[a-z]/i.test(code) || code.replace(/\W/g, "").length > 6) {
+      if (!(await useRecoveryCode(db, row.subject_id, code))) throw new DomainError(401, "That recovery code is wrong or was already used");
+      await verifications.finish(row);
+    } else await verifications.checkCode(row, code);
+    return signIn(c, row.subject_id);
   });
 
   app.post("/api/logout", async (c) => {
@@ -124,18 +151,122 @@ export function createApp(deps: {
     await next();
   });
 
+  // ---- Customers: a link with a secret token, then a code sent to their phone
+  app.use("/api/customer/*", async (c, next) => {
+    if (!customerLimit.allow(clientIp(c))) return c.json({ error: "Too many requests. Please wait a few minutes." }, 429);
+    await next();
+  });
+  const linkInput = z.object({ token: z.string().min(20).max(100) });
+  app.post("/api/customer/open", bodyLimit({ maxSize: 4096 }), async (c) => c.json(await customers.open((await body(c, linkInput)).token)));
+  app.post("/api/customer/code", bodyLimit({ maxSize: 4096 }), async (c) => c.json(await customers.sendCode((await body(c, linkInput)).token)));
+  app.post("/api/customer/verify", bodyLimit({ maxSize: 4096 }), async (c) => {
+    const { token, challenge, code } = await body(c, linkInput.extend(codeInput.shape));
+    const session = await customers.verify(token, challenge, code);
+    setCookie(c, CUSTOMER_COOKIE, session, {
+      httpOnly: true, sameSite: "Strict", secure: deps.secureCookies, path: "/api/customer", maxAge: CUSTOMER_SESSION_MINUTES * 60,
+    });
+    return c.json(await customers.view((await customers.session(session)).request));
+  });
+  const customer = (c: Context) => customers.session(getCookie(c, CUSTOMER_COOKIE));
+  app.get("/api/customer/request", async (c) => c.json(await customers.view((await customer(c)).request)));
+  app.put("/api/customer/tasks/:id/photo", bodyLimit({ maxSize: 25 * MB }), async (c) => {
+    const { request, actor } = await customer(c);
+    const task = (await visits.tasks(request.visit_id)).find((t) => t.id === id(c) && t.request_id === request.id && t.kind === "photo");
+    if (!task) throw new DomainError(404, "This photo isn't needed any more");
+    await visits.addAsset(actor, request.visit_id, {
+      id: uuid.parse(c.req.query("upload")), kind: "photo", name: "Photo from the customer", bytes: new Uint8Array(await c.req.arrayBuffer()),
+      capturedAt: new Date().toISOString(), hintPartId: task.part_id, taskId: task.id,
+    });
+    return c.json(await customers.view(request));
+  });
+  app.post("/api/customer/tasks/:id/answer", bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    const { request, actor } = await customer(c);
+    const input = await body(c, z.object({ upload: uuid, text: text(2000) }));
+    await customers.answer(request, actor, id(c), input.upload, input.text);
+    return c.json(await customers.view(request));
+  });
+  app.post("/api/customer/finish", async (c) => {
+    const { request, actor } = await customer(c);
+    await customers.finish(request, actor);
+    deleteCookie(c, CUSTOMER_COOKIE, { path: "/api/customer" });
+    return c.body(null, 204);
+  });
+
+  // ---- Business systems (REST) and AI assistants (MCP), each with its own token
+  app.use("/api/v1/*", async (c, next) => {
+    c.set("integration", await integration(db, c.req.header("authorization")));
+    await next();
+  });
+  const visitIdOf = (c: Context<Env>) => {
+    requireScope(c.get("integration"), "visits:read");
+    return id(c);
+  };
+  app.get("/api/v1/visits", async (c) => {
+    const access = c.get("integration");
+    requireScope(access, "visits:read");
+    const externalId = c.req.query("externalId");
+    return c.json((await visits.list(access.actor)).filter((v) => !externalId || v.external_id === externalId).map(visitSummary));
+  });
+  app.post("/api/v1/visits", bodyLimit({ maxSize: 5 * MB }), async (c) => {
+    const access = c.get("integration");
+    requireScope(access, "visits:create");
+    const input = await body(c, newVisit.extend({ externalId: text(100) }).omit({ assigneeId: true }));
+    const { id: visitId, created } = await visits.create(access.actor, {
+      checklist: await checklistFor(input.checklist), customerName: input.customer, address: input.address, scheduledAt: input.scheduledAt,
+      assigneeId: null, externalId: input.externalId,
+    });
+    return c.json({ id: visitId, externalId: input.externalId, created }, created ? 201 : 200);
+  });
+  app.get("/api/v1/visits/:id", async (c) => c.json(visitDetails(await visits.get(c.get("integration").actor, visitIdOf(c)))));
+  app.get("/api/v1/visits/:id/export", async (c) => {
+    const visit = await visits.get(c.get("integration").actor, visitIdOf(c));
+    if (visit.status !== "approved") throw new DomainError(409, "This visit hasn't been approved yet");
+    return c.json(exportVisit(visit, await visits.assets(visit.id)));
+  });
+  app.get("/api/v1/visits/:id/photos/:assetId", async (c) => {
+    const visit = await visits.get(c.get("integration").actor, visitIdOf(c));
+    if (visit.status !== "approved") throw new DomainError(409, "This visit hasn't been approved yet");
+    const asset = (await visits.assets(visit.id)).find((a) => a.kind === "photo" && a.id === c.req.param("assetId"));
+    if (!asset) throw new DomainError(404, "Photo not found");
+    return c.body(await storage.get(asset.storage_key), 200, { "Content-Type": asset.mime });
+  });
+  app.all("/api/v1/*", (c) => c.json({ error: "Not found" }, 404));
+
+  app.all("/mcp", async (c) => {
+    // Required by the MCP specification: another website must not reach this through someone's browser.
+    const origin = c.req.header("origin");
+    if (origin && origin.replace(/^https?:\/\//, "") !== c.req.header("host")) return c.json({ error: "Origin not allowed" }, 403);
+    const access = await integration(db, c.req.header("authorization")).catch(() => undefined);
+    if (!access) return c.json({ error: "The API token is missing, wrong or revoked" }, 401, { "WWW-Authenticate": "Bearer" });
+    return mcp(c.req.raw, access);
+  });
+
   // ---- Shared
+  const newVisit = z.object({
+    customer: text(120), address: z.string().trim().max(200).default(""), scheduledAt: z.iso.datetime({ offset: true }),
+    assigneeId: uuid.nullable().default(null), checklist: z.unknown().optional(),
+  });
+  const checklistFor = async (input: unknown): Promise<Checklist> => {
+    if (input === undefined || input === null) return (await deps.defaultChecklist()) ?? bad("Add a checklist file: no default checklist is set up");
+    try {
+      return parseChecklist(input);
+    } catch (err) {
+      if (err instanceof ZodError) throw err;
+      return bad(err instanceof Error ? err.message : "Invalid checklist");
+    }
+  };
   async function upload(c: Context<Env>, visitId: string) {
     const q = z
       .object({
-        kind: z.enum(["photo", "voice"]), name: text(120), capturedAt: z.iso.datetime({ offset: true }),
+        kind: z.enum(["photo", "voice", "conversation", "document"]), name: text(120), capturedAt: z.iso.datetime({ offset: true }),
         slot: z.string().max(100).optional(), task: uuid.optional(),
+        consentAt: z.iso.datetime({ offset: true }).optional(),
       })
       .parse(c.req.query());
     const sha256 = z.string().regex(/^[0-9a-f]{64}$/i, "A SHA-256 checksum is required").parse(c.req.header("x-content-sha256"));
     const bytes = new Uint8Array(await c.req.arrayBuffer());
     const { asset, created } = await visits.addAsset(c.get("actor"), visitId, {
-      id: id(c, "assetId"), kind: q.kind, name: q.name, bytes, sha256, capturedAt: q.capturedAt, hintPartId: q.slot, taskId: q.task,
+      id: id(c, "assetId"), kind: q.kind, name: q.name, bytes, sha256, capturedAt: q.capturedAt, hintPartId: q.slot, taskId: q.task, consentAt: q.consentAt,
     });
     return c.json({ id: asset.id, label: asset.label }, created ? 201 : 200);
   }
@@ -146,12 +277,16 @@ export function createApp(deps: {
     const bytes = await storage.get(asset.storage_key);
     // Stored files never change, so the browser may keep them. "private" keeps them out of shared caches.
     return c.body(bytes, 200, {
-      "Content-Type": asset.kind === "photo" ? (imageType(bytes)?.mime ?? "application/octet-stream") : "audio/wav", "Cache-Control": "private, max-age=3600, immutable",
+      "Content-Type": asset.mime, "Cache-Control": "private, max-age=3600, immutable",
     });
   }
   const assetView = (a: AssetRow) => ({
     id: a.id, kind: a.kind, label: a.label, name: a.name, capturedAt: a.captured_at, slot: a.hint_part_id, taskId: a.task_id,
-    check: a.check_result, transcript: a.kind === "voice" ? (a.transcript?.segments.map((s) => s.text).join(" ") ?? null) : undefined,
+    check: a.check_result, mime: a.mime, consent: a.consent ?? undefined, fromCustomer: a.name.startsWith("Customer's") || a.name === "Photo from the customer" || undefined,
+    // Only what the uploader needs to see. The planner gets whole conversations with the result.
+    transcript: a.kind === "voice" || a.kind === "document" ? (a.transcript?.segments.map((s) => s.text).join(" ") ?? null) : undefined,
+    read: a.kind === "photo" ? undefined : a.transcript !== null,
+    speakers: a.kind === "conversation" && a.transcript ? new Set(a.transcript.segments.map((s) => s.speaker)).size : undefined,
   });
 
   // ---- Field app
@@ -165,10 +300,11 @@ export function createApp(deps: {
       id: visit.id, customer: visit.customer_name, address: visit.address, scheduledAt: visit.scheduled_at, status: visit.status,
       shots: imageSlots(visit.checklist).filter((s) => !hidden.has(s.partId)).map((s) => ({
         id: s.partId, section: s.segmentName, title: s.partTitle || s.itemTitle, help: s.description, required: s.required,
+        speech: speaks() ? speechKey(spokenShot(s)) : null,
         covered:
           assets.some((a) => a.check_result?.fits?.includes(s.partId)) || visit.result?.stage3.slots.find((x) => x.partId === s.partId)?.status === "filled",
       })),
-      tasks: tasks.filter((t) => t.status === "open").map((t) => ({ id: t.id, kind: t.kind, slot: t.part_id, title: t.title, instructions: t.instructions })),
+      tasks: tasks.filter((t) => t.status === "open" && !t.request_id).map((t) => ({ id: t.id, kind: t.kind, slot: t.part_id, title: t.title, instructions: t.instructions })),
       assets: assets.filter((a) => a.kind !== "transcript").map(assetView),
       check: {
         running: analysis?.status === "queued" || analysis?.status === "running",
@@ -187,6 +323,10 @@ export function createApp(deps: {
   app.get("/api/field/visits/:id", async (c) => c.json(await fieldView(c.get("actor"), id(c))));
   app.put("/api/field/visits/:id/assets/:assetId", bodyLimit({ maxSize: 25 * MB }), (c) => upload(c, id(c)));
   app.get("/api/field/visits/:id/assets/:assetId", content);
+  app.delete("/api/field/visits/:id/assets/:assetId", async (c) => {
+    await visits.deleteAsset(c.get("actor"), id(c), id(c, "assetId"));
+    return c.json(await fieldView(c.get("actor"), id(c)));
+  });
   app.post("/api/field/visits/:id/check", async (c) => {
     await visits.check(c.get("actor"), id(c));
     return c.json(await fieldView(c.get("actor"), id(c)));
@@ -203,18 +343,36 @@ export function createApp(deps: {
   });
   app.get("/api/field/visits/:id/steps.wav", async (c) => {
     const visit = await visits.get(c.get("actor"), id(c));
-    if (!gradiumConfigured()) throw new HTTPException(503, { message: "Speech is not set up" });
     const current = visit.result !== null && visit.result_version === visit.version;
-    const audio = await synthesizeWav(spokenSteps(current, nextSteps(visit))).catch((err: unknown) => {
-      console.error(err);
-      throw new HTTPException(502, { message: "The steps could not be read aloud" });
+    return spoken(c, () => speech.say(spokenSteps(current, nextSteps(visit))));
+  });
+  // The server decides what is said: a phone can't have any text read aloud.
+  app.get("/api/field/visits/:id/shots/:slot/speech.wav", async (c) => {
+    const visit = await visits.get(c.get("actor"), id(c));
+    const slot = imageSlots(visit.checklist).find((s) => s.partId === c.req.param("slot"));
+    if (!slot) throw new DomainError(404, "Unknown photo slot");
+    return spoken(c, () => speech.instruction(spokenShot(slot)));
+  });
+  app.get("/api/field/visits/:id/assets/:assetId/speech.wav", async (c) => {
+    const visit = await visits.get(c.get("actor"), id(c));
+    const asset = (await visits.assets(visit.id)).find((a) => a.id === id(c, "assetId"));
+    if (!asset?.check_result) throw new DomainError(404, "This photo hasn't been checked yet");
+    const slot = imageSlots(visit.checklist).find((s) => s.partId === asset.hint_part_id);
+    return spoken(c, () => speech.say(spokenCheck(asset.check_result!, slot)));
+  });
+  const spoken = async (c: Context<Env>, make: () => Promise<Uint8Array<ArrayBuffer>>) => {
+    if (!speaks()) throw new HTTPException(503, { message: "Speech is not set up" });
+    if (!speechLimit.allow(c.get("actor").userId)) throw new HTTPException(429, { message: "Too many requests" });
+    const audio = await make().catch((err: unknown) => {
+      console.error("[speech]", err);
+      throw new HTTPException(502, { message: "This could not be read aloud" });
     });
     return c.body(audio, 200, { "Content-Type": "audio/wav" });
-  });
+  };
 
   // ---- Planner workspace: everything below needs a session
   app.use("/api/*", async (c, next) => {
-    if (c.req.path.startsWith("/api/field/")) return next();
+    if (/^\/api\/(field|customer|v1)\//.test(c.req.path)) return next();
     const token = getCookie(c, COOKIE);
     const actor = token ? await sessionActor(db, token) : undefined;
     if (!actor || actor.role === "field") return c.json({ error: "Please sign in" }, 401);
@@ -222,9 +380,84 @@ export function createApp(deps: {
     await next();
   });
 
-  app.get("/api/me", (c) => {
-    const { name, role } = c.get("actor");
-    return c.json({ name, role, features: { speech: gradiumConfigured(), traces: clickhouseConfigured(), rules: tavilyConfigured() } });
+  app.get("/api/me", async (c) => {
+    const { name, role, userId } = c.get("actor");
+    const [user] = await db.query<{ phone: string | null; codes: number }>("SELECT phone, jsonb_array_length(recovery_hashes) AS codes FROM users WHERE id = $1", [userId]);
+    return c.json({ name, role, twoStep: user?.phone ? { phone: maskPhone(user.phone), recoveryCodes: user.codes } : null, features: { speech: speaks(), sms: verifications.available, traces: clickhouseConfigured(), rules: tavilyConfigured() } });
+  });
+
+  // Turning two-step sign-in on or off needs the password and a code, so an open browser isn't enough.
+  app.post("/api/me/two-step", bodyLimit({ maxSize: 4096 }), async (c) => {
+    const input = await body(c, z.object({ password: z.string().max(200), phone: z.string().max(40).nullable() }));
+    const { userId } = c.get("actor");
+    if (!loginLimit.allow(`two-step:${userId}`)) return c.json({ error: "Too many attempts. Please wait ten minutes." }, 429);
+    if (!(await checkPassword(db, userId, input.password))) return c.json({ error: "The password is wrong" }, 403);
+    const [user] = await db.query<{ phone: string | null }>("SELECT phone FROM users WHERE id = $1", [userId]);
+    if (input.phone !== null && user?.phone) throw new DomainError(409, "Turn two-step sign-in off before changing the number");
+    if (input.phone === null && !user?.phone) throw new DomainError(409, "Two-step sign-in is already off");
+    const phone = input.phone === null ? user!.phone! : parsePhone(input.phone);
+    const { challenge, sent } = await verifications.start(input.phone === null ? "disable" : "enable", userId, phone);
+    // Without a text message, only turning it off can continue, with a recovery code.
+    if (!sent && input.phone !== null) throw new DomainError(503, "The code couldn't be sent. Check the number and try again in a minute.");
+    return c.json({ challenge, sent, phone: maskPhone(phone) });
+  });
+  app.post("/api/me/two-step/confirm", bodyLimit({ maxSize: 4096 }), async (c) => {
+    const { challenge, code } = await body(c, codeInput);
+    const { userId } = c.get("actor");
+    const row = await verifications.attempt(challenge, ["enable", "disable"]);
+    if (row.subject_id !== userId) throw new DomainError(401, "This code has expired. Please ask for a new one.", { expired: true });
+    if (row.purpose === "disable" && code.replace(/\W/g, "").length > 6) {
+      if (!(await useRecoveryCode(db, userId, code))) throw new DomainError(403, "That recovery code is wrong or was already used");
+      await verifications.finish(row);
+    } else await verifications.checkCode(row, code);
+    const session = getCookie(c, COOKIE)!;
+    const recoveryCodes = await db.tx(async (sql) => {
+      await sql.query("UPDATE users SET phone = $2, recovery_hashes = '[]' WHERE id = $1", [userId, row.purpose === "enable" ? row.phone : null]);
+      // Other browsers signed in with only a password (or before this change) have to sign in again.
+      await sql.query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2", [userId, hashToken(session)]);
+      return row.purpose === "enable" ? createRecoveryCodes(sql, userId) : [];
+    });
+    return c.json({ recoveryCodes });
+  });
+
+  // Access for other systems. Only admins can hand it out.
+  app.use("/api/integrations/*", async (c, next) => {
+    if (c.get("actor").role !== "admin") return c.json({ error: "Only admins can manage connections" }, 403);
+    await next();
+  });
+  app.get("/api/integrations/all", async (c) => {
+    const { orgId } = c.get("actor");
+    const [tokens, webhooks] = await Promise.all([
+      db.query(`SELECT id, name, scopes, created_at AS "createdAt", last_used_at AS "lastUsedAt" FROM api_tokens WHERE org_id = $1 AND revoked_at IS NULL ORDER BY created_at`, [orgId]),
+      db.query(
+        `SELECT w.id, w.url, d.status, d.last_result AS "lastResult", d.created_at AS "lastSentAt" FROM webhooks w
+         LEFT JOIN LATERAL (SELECT * FROM webhook_deliveries x WHERE x.webhook_id = w.id ORDER BY x.created_at DESC LIMIT 1) d ON true
+         WHERE w.org_id = $1 AND w.deleted_at IS NULL ORDER BY w.created_at`, [orgId],
+      ),
+    ]);
+    return c.json({ tokens, webhooks });
+  });
+  // Tokens and signing secrets are shown once.
+  app.post("/api/integrations/tokens", bodyLimit({ maxSize: 4096 }), async (c) => {
+    const input = await body(c, z.object({ name: text(60), scopes: z.array(z.enum(SCOPES)).min(1) }));
+    return c.json({ token: await createApiToken(db, c.get("actor"), input.name, [...new Set(input.scopes)]) }, 201);
+  });
+  app.delete("/api/integrations/tokens/:id", async (c) => {
+    await db.query("UPDATE api_tokens SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL", [id(c), c.get("actor").orgId]);
+    return c.body(null, 204);
+  });
+  app.post("/api/integrations/webhooks", bodyLimit({ maxSize: 4096 }), async (c) => {
+    const url = parseWebhookUrl((await body(c, z.object({ url: text(500) }))).url);
+    const { orgId } = c.get("actor");
+    const [count] = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM webhooks WHERE org_id = $1 AND deleted_at IS NULL", [orgId]);
+    if (count!.n >= 5) throw new DomainError(409, "You can have up to five addresses");
+    const secret = newWebhookSecret();
+    await db.query("INSERT INTO webhooks (org_id, url, secret) VALUES ($1, $2, $3)", [orgId, url, secret]);
+    return c.json({ secret }, 201);
+  });
+  app.delete("/api/integrations/webhooks/:id", async (c) => {
+    await db.query("UPDATE webhooks SET deleted_at = now() WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL", [id(c), c.get("actor").orgId]);
+    return c.body(null, 204);
   });
 
   app.get("/api/events", (c) => {
@@ -308,26 +541,24 @@ export function createApp(deps: {
   });
 
   app.post("/api/visits", bodyLimit({ maxSize: 5 * MB }), async (c) => {
-    const input = await body(c, z.object({
-      customer: text(120), address: z.string().trim().max(200).default(""), scheduledAt: z.iso.datetime({ offset: true }),
-      assigneeId: uuid.nullable().default(null), checklist: z.unknown().optional(),
-    }));
-    const checklist = input.checklist === undefined || input.checklist === null ? await deps.defaultChecklist() : parseChecklist(input.checklist);
-    if (!checklist) return bad("Add a checklist file: no default checklist is set up");
-    const visitId = await visits.create(c.get("actor"), {
-      checklist, customerName: input.customer, address: input.address, scheduledAt: input.scheduledAt, assigneeId: input.assigneeId,
+    const input = await body(c, newVisit);
+    const { id: visitId } = await visits.create(c.get("actor"), {
+      checklist: await checklistFor(input.checklist), customerName: input.customer, address: input.address, scheduledAt: input.scheduledAt, assigneeId: input.assigneeId,
     });
     return c.json({ id: visitId }, 201);
   });
 
   const plannerView = async (actor: Actor, visitId: string) => {
     const visit = await visits.get(actor, visitId);
-    const [assets, tasks, jobs, activity] = await Promise.all([visits.assets(visit.id), visits.tasks(visit.id), visits.jobs(visit.id), visits.activity(visit.id)]);
+    const [assets, tasks, jobs, activity, request, drafts] = await Promise.all([
+      visits.assets(visit.id), visits.tasks(visit.id), visits.jobs(visit.id), visits.activity(visit.id), customers.current(visit.id), visits.drafts(visit.id),
+    ]);
     const analysis = jobs.find((j) => j.kind === "analyse");
     return {
       id: visit.id, customer: visit.customer_name, address: visit.address, scheduledAt: visit.scheduled_at, status: visit.status,
       assignee: visit.assignee_id && { id: visit.assignee_id, name: visit.assignee_name },
-      checklist: visit.checklist, assets: assets.map(assetView), tasks, activity, steps: nextSteps(visit),
+      checklist: visit.checklist, assets: assets.map(assetView), tasks, activity, steps: nextSteps(visit), customerRequest: request,
+      drafts: drafts.map((d) => ({ id: d.id, createdBy: d.created_by, audience: d.audience, reason: d.reason, tasks: d.tasks })),
       result: visit.result && {
         stage1: visit.result.stage1, segments: visit.result.segments, stage3: visit.result.stage3,
         summary: visit.result.conversations.map((x) => x.summary).filter(Boolean),
@@ -335,6 +566,7 @@ export function createApp(deps: {
       analysis: {
         running: analysis?.status === "queued" || analysis?.status === "running", progress: analysis?.progress ?? "",
         failed: analysis?.status === "failed", current: visit.result_version === visit.version,
+        reading: jobs.some((j) => j.kind === "transcribe" && (j.status === "queued" || j.status === "running")),
         transcriptionFailed: jobs.some((j) => j.kind === "transcribe" && j.status === "failed"),
       },
     };
@@ -346,6 +578,7 @@ export function createApp(deps: {
       return c.json(await plannerView(c.get("actor"), id(c)));
     });
 
+  const taskInputs = z.array(z.object({ kind: z.enum(["photo", "question"]), targetId: z.string().max(100), instructions: z.string().trim().max(500) })).min(1).max(30);
   action("analyse", (_, actor, visitId) => visits.check(actor, visitId));
   action("assign", async (c, actor, visitId) => visits.assign(actor, visitId, (await body(c, z.object({ assigneeId: uuid.nullable() }))).assigneeId));
   action("details", async (c, actor, visitId) => {
@@ -355,17 +588,54 @@ export function createApp(deps: {
   action("approve", async (c, actor, visitId) => visits.approve(actor, visitId, (await body(c, z.object({ acceptOpen: z.boolean() }))).acceptOpen));
   action("reopen", (_, actor, visitId) => visits.reopen(actor, visitId));
   action("send-back", async (c, actor, visitId) => {
-    const { tasks } = await body(c, z.object({
-      tasks: z.array(z.object({ kind: z.enum(["photo", "question"]), targetId: z.string().max(100), instructions: z.string().trim().max(500) })).min(1).max(30),
-    }));
-    await visits.sendBack(actor, visitId, tasks);
+    const { tasks, draftId } = await body(c, z.object({ tasks: taskInputs, draftId: uuid.optional() }));
+    await visits.sendBack(actor, visitId, tasks, draftId);
   });
-  action("transcript", async (c, actor, visitId) => {
-    const input = await body(c, z.object({ id: uuid, name: text(120), transcript: z.unknown() }));
-    const transcript = parseTranscript(input.transcript);
-    await visits.addAsset(actor, visitId, {
-      id: input.id, kind: "transcript", name: input.name, transcript, bytes: new TextEncoder().encode(JSON.stringify(transcript)), capturedAt: new Date().toISOString(),
-    });
+  action("draft/dismiss", async (c, actor, visitId) => visits.dismissDraft(actor, visitId, (await body(c, z.object({ draftId: uuid }))).draftId));
+  action("customer/cancel", (_, actor, visitId) => customers.cancel(actor, visitId));
+  // The secret is in the part after "#", which browsers never send to a server, so it can't end up in logs.
+  app.post("/api/visits/:id/customer", bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
+    const input = await body(c, z.object({ phone: z.string().max(40), message: z.string().trim().max(500).default(""), tasks: taskInputs, draftId: uuid.optional() }));
+    return c.json({ path: `/customer#${await customers.create(c.get("actor"), id(c), input)}` }, 201);
+  });
+  app.post("/api/visits/:id/customer/link", async (c) => c.json({ path: `/customer#${await customers.renewLink(c.get("actor"), id(c))}` }));
+
+  /** Takes a file as it is. Its content decides what it becomes, not its name. */
+  app.put("/api/visits/:id/materials/:assetId", bodyLimit({ maxSize: 25 * MB }), async (c) => {
+    const actor = c.get("actor");
+    const q = z.object({ name: text(200), consentAt: z.iso.datetime({ offset: true }).optional() }).parse(c.req.query());
+    const visit = await visits.get(actor, id(c));
+    const assetId = id(c, "assetId");
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    const add = async (kind: AssetRow["kind"], extra: { transcript?: ReturnType<typeof parseTranscript>; consentAt?: string } = {}) => {
+      const { asset } = await visits.addAsset(actor, visit.id, { id: assetId, kind, name: q.name, bytes, capturedAt: new Date().toISOString(), ...extra });
+      return c.json({ id: asset.id, kind: asset.kind }, 201);
+    };
+    if (audioType(bytes)) return add("conversation", { consentAt: q.consentAt });
+    const image = imageType(bytes);
+    if (image) {
+      if (bytes.length > 14 * MB) throw new DomainError(400, "This picture is too large. The limit is 14 MB.");
+      // If this check fails, it's handled as a photo: the photo check will then say what's wrong with it.
+      const isDocument = await (deps.isDocument ?? isDocumentPhoto)({ bytes, mime: image.mime }, deps.models.stage1).catch((err: unknown) => {
+        console.error("[materials]", err instanceof Error ? err.message : err);
+        return false;
+      });
+      return add(isDocument ? "document" : "photo");
+    }
+    // Transcripts exported from other systems.
+    if (bytes[0] === 0x7b) {
+      try {
+        return await add("transcript", { transcript: parseTranscript(JSON.parse(new TextDecoder().decode(bytes))) });
+      } catch (err) {
+        if (err instanceof DomainError) throw err; // otherwise: not a transcript, so it's read as text
+      }
+    }
+    if (documentType(bytes)) return add("document");
+    return bad("This type of file isn't supported. Add photos, recordings, PDFs or text files.");
+  });
+  app.delete("/api/visits/:id/assets/:assetId", async (c) => {
+    await visits.deleteAsset(c.get("actor"), id(c), id(c, "assetId"));
+    return c.json(await plannerView(c.get("actor"), id(c)));
   });
 
   app.put("/api/visits/:id/answers/:itemId", bodyLimit({ maxSize: 64 * 1024 }), async (c) => {

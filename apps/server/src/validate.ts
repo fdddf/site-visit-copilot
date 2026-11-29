@@ -10,6 +10,32 @@ export function imageType(b: Uint8Array): { ext: string; mime: string } | undefi
   return undefined;
 }
 
+/** Recordings people already have. The transcription service reads all of these. */
+export function audioType(b: Uint8Array): { ext: string; mime: string } | undefined {
+  const ascii = (from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
+  if (isWav(b)) return { ext: ".wav", mime: "audio/wav" };
+  // The same container also holds HEIC and AVIF pictures.
+  if (ascii(4, 8) === "ftyp" && !/^(hei|hev|mif|msf|avi)/.test(ascii(8, 12))) return { ext: ".m4a", mime: "audio/mp4" };
+  if (ascii(0, 3) === "ID3" || (b[0] === 0xff && ((b[1] ?? 0) & 0xe6) === 0xe2)) return { ext: ".mp3", mime: "audio/mpeg" };
+  if (ascii(0, 4) === "OggS") return { ext: ".ogg", mime: "audio/ogg" };
+  if (ascii(0, 4) === "fLaC") return { ext: ".flac", mime: "audio/flac" };
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return { ext: ".webm", mime: "audio/webm" };
+  return undefined;
+}
+
+export function documentType(b: Uint8Array): { ext: string; mime: string } | undefined {
+  if (String.fromCharCode(...b.subarray(0, 5)) === "%PDF-") return { ext: ".pdf", mime: "application/pdf" };
+  const image = imageType(b);
+  if (image) return image;
+  // Text has no signature: accept it only if it is valid UTF-8 without control characters.
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(b);
+    return b.length <= 200_000 && text.trim() && !/[\u0000-\u0008\u000e-\u001f]/.test(text) ? { ext: ".txt", mime: "text/plain" } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export const isWav = (b: Uint8Array) => b.length > 44 && String.fromCharCode(...b.subarray(0, 4), ...b.subarray(8, 12)) === "RIFFWAVE";
 
 const id = z.string().min(1).max(100);

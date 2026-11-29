@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import {
-  clickhouseInsert, gradiumConfigured, imageSlots, revisionRows, runPipeline, runStage1, spanRows, transcribeWav,
+  clickhouseInsert, gradiumConfigured, imageSlots, readDocument, revisionRows, runPipeline, runStage1, spanRows, transcribeConversation, transcribeWav, UnreadableError,
   type ConversationSource, type SpokenSegment, type StageModels, type Transcript,
 } from "@svc/core";
 import { json, type Db } from "./db.js";
 import type { Storage } from "./storage.js";
+import { deliverWebhook, type Send } from "./webhooks.js";
 import { emit, enqueue, photoCheck, type AnswerRow, type AssetRow, type JobKind, type VisitRow } from "./visits.js";
 
 type Job = { id: number; kind: JobKind; visit_id: string; asset_id: string | null; attempts: number; lease_token: string };
@@ -38,19 +39,22 @@ export class Worker {
       models: StageModels; photoConcurrency: number; slots?: number; leaseSeconds?: number; pollMs?: number;
       /** Replaced in tests. */
       pipeline?: typeof runPipeline; stage1?: typeof runStage1; transcribe?: typeof transcribeWav;
+      listen?: typeof transcribeConversation; read?: typeof readDocument; sendWebhook?: Send;
     },
   ) {}
 
   start() {
-    this.loops = Array.from({ length: this.opts.slots ?? 4 }, () => this.loop());
+    this.loops = Array.from({ length: this.opts.slots ?? 4 }, () => this.loop(() => this.runOnce()));
+    // Separate, so a slow receiver never holds up photo checks.
+    this.loops.push(this.loop(() => deliverWebhook(this.db, this.opts.sendWebhook)));
   }
   async stop() {
     this.stopped = true;
     await Promise.all(this.loops);
   }
-  private async loop() {
+  private async loop(work: () => Promise<boolean>) {
     while (!this.stopped) {
-      const worked = await this.runOnce().catch((err: unknown) => {
+      const worked = await work().catch((err: unknown) => {
         console.error("[worker]", err);
         return false;
       });
@@ -149,15 +153,33 @@ export class Worker {
   private async transcribe(job: Job) {
     const asset = await this.asset(job);
     if (asset.transcript) return;
-    if (!this.opts.transcribe && !gradiumConfigured()) throw new Error("GRADIUM_API_KEY is not set");
-    const wav = new Uint8Array(await readFile(await this.storage.localFile(asset.storage_key)));
-    const transcript = toTranscript(await (this.opts.transcribe ?? transcribeWav)(wav));
+    const { transcript, problem } = await this.read(asset);
     await this.db.tx(async (sql) => {
-      await sql.query("UPDATE assets SET transcript = $2 WHERE id = $1", [asset.id, json(transcript)]);
+      const saved = await sql.query("UPDATE assets SET transcript = $2, check_result = $3 WHERE id = $1 RETURNING id", [
+        asset.id, json(transcript), json(problem && { verdict: "retake", message: problem, caption: "", fits: [] }),
+      ]);
+      if (!saved.length) return; // deleted in the meantime
       // The words are new evidence, so a result from before them is out of date.
       const [visit] = await sql.query<{ status: string }>("UPDATE visits SET version = version + 1 WHERE id = $1 RETURNING status", [job.visit_id]);
       if (visit?.status === "submitted" || visit?.status === "in_review") await enqueue(sql, "analyse", job.visit_id);
     });
+  }
+
+  /** Gradium writes down a worker's voice note. Gemini tells speakers apart and reads documents. */
+  private async read(asset: AssetRow): Promise<{ transcript: Transcript; problem?: string }> {
+    const bytes = new Uint8Array(await readFile(await this.storage.localFile(asset.storage_key)));
+    const source = { bytes, mime: asset.mime };
+    if (asset.kind === "conversation") return { transcript: await (this.opts.listen ?? transcribeConversation)(source, this.opts.models.stage2) };
+    if (asset.kind === "document")
+      try {
+        return { transcript: await (this.opts.read ?? readDocument)(source, this.opts.models.stage2) };
+      } catch (err) {
+        // Like an unusable photo: trying again won't help, so it needs a better copy.
+        if (err instanceof UnreadableError) return { transcript: { segments: [] }, problem: err.message };
+        throw err;
+      }
+    if (!this.opts.transcribe && !gradiumConfigured()) throw new Error("GRADIUM_API_KEY is not set");
+    return { transcript: toTranscript(await (this.opts.transcribe ?? transcribeWav)(bytes)) };
   }
 
   private async analyse(job: Job) {

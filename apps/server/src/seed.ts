@@ -51,7 +51,7 @@ export async function seedDemo(db: Db, visits: Visits, admin: Actor, dirs: Visit
     const fixture = await loadVisit(basename(file, ".json"), dirs);
     const { checklist, photos, sources } = await visitInputs(fixture, dirs);
     const scheduledAt = at(0, 8 + i * 2);
-    const visitId = await visits.create(admin, {
+    const { id: visitId } = await visits.create(admin, {
       checklist, customerName: fixture.title.split(" — ")[0]!, address: `Musterstraße ${i * 4 + 3}, 12345 Musterstadt`, scheduledAt, assigneeId: field.userId,
     });
     for (const s of sources)

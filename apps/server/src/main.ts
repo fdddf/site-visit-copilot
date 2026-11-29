@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { serve } from "@hono/node-server";
-import { loadChecklist, stageModelsFromEnv } from "@svc/core";
+import { loadChecklist, stageModelsFromEnv, vonage, vonageConfigured } from "@svc/core";
 import { createApp } from "./app.js";
 import { openDb } from "./db.js";
 import { ensureAdmin, seedDemo } from "./seed.js";
@@ -26,11 +26,12 @@ const admin = await ensureAdmin(db, {
 });
 if (env.SEED_DEMO === "1" || !onCloudRun) await seedDemo(db, visits, admin, dirs);
 
-const worker = new Worker(db, storage, { models: stageModelsFromEnv(), photoConcurrency: Number(env.STAGE1_CONCURRENCY || 8) });
+const models = stageModelsFromEnv();
+const worker = new Worker(db, storage, { models, photoConcurrency: Number(env.STAGE1_CONCURRENCY || 8) });
 worker.start();
 
 const app = createApp({
-  db, storage, visits,
+  db, storage, visits, models, sms: vonageConfigured() ? vonage : undefined,
   defaultChecklist: async () => {
     const path = join(dirs.dataDir, "checklist.example.en.json");
     return existsSync(path) ? loadChecklist(path) : undefined;

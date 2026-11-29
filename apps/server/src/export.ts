@@ -15,7 +15,7 @@ export function exportVisit(visit: VisitRow, assets: AssetRow[]) {
   return {
     format: "site-visit-copilot/1",
     visit: {
-      id: visit.id, customer: visit.customer_name, address: visit.address, visitedAt: visit.scheduled_at, visitedBy: visit.assignee_name,
+      id: visit.id, externalId: visit.external_id, customer: visit.customer_name, address: visit.address, visitedAt: visit.scheduled_at, visitedBy: visit.assignee_name,
       status: visit.status, approvedAt: visit.approved_at,
     },
     checklistType: visit.checklist.type,

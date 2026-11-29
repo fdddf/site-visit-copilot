@@ -2,12 +2,13 @@ import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "nod
 import { promisify } from "node:util";
 import type { Db, Sql } from "./db.js";
 
-export type Role = "admin" | "planner" | "field";
-export type Actor = { userId: string; orgId: string; name: string; role: Role; deviceId?: string };
+export type Role = "admin" | "planner" | "field" | "customer" | "integration";
+/** Customers and integrations have no user account: userId is empty. A customer only ever acts on one request. */
+export type Actor = { userId: string; orgId: string; name: string; role: Role; deviceId?: string; requestId?: string };
 
 const scryptAsync = promisify(scrypt) as (password: string, salt: Buffer, length: number) => Promise<Buffer>;
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
-const newToken = () => randomBytes(32).toString("base64url");
+export const newToken = () => randomBytes(32).toString("base64url");
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
@@ -27,20 +28,42 @@ const ACTOR = `u.id AS "userId", u.org_id AS "orgId", u.name, u.role`;
 
 export const SESSION_HOURS = 12;
 
-export async function login(db: Db, email: string, password: string): Promise<{ token: string; actor: Actor } | undefined> {
-  const [user] = await db.query<Actor & { hash: string }>(
-    `SELECT ${ACTOR}, u.password_hash AS hash FROM users u WHERE u.email = $1 AND u.password_hash IS NOT NULL AND u.role <> 'field'`,
+/** Step one: the password. If the user has a phone number, signing in needs a second step. */
+export async function checkLogin(db: Db, email: string, password: string): Promise<{ actor: Actor; phone: string | null } | undefined> {
+  const [user] = await db.query<Actor & { hash: string; phone: string | null }>(
+    `SELECT ${ACTOR}, u.phone, u.password_hash AS hash FROM users u WHERE u.email = $1 AND u.password_hash IS NOT NULL AND u.role <> 'field'`,
     [email.trim().toLowerCase()],
   );
   const ok = await verifyPassword(password, user?.hash ?? (await decoy));
   if (!user || !ok) return undefined;
+  const { hash: _, phone, ...actor } = user;
+  return { actor, phone };
+}
+
+export async function createSession(db: Db, userId: string): Promise<{ token: string; actor: Actor }> {
   const token = newToken();
   await db.query("DELETE FROM sessions WHERE expires_at < now()");
   await db.query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(hours => $3))", [
-    hashToken(token), user.userId, SESSION_HOURS,
+    hashToken(token), userId, SESSION_HOURS,
   ]);
-  const { hash: _, ...actor } = user;
-  return { token, actor };
+  return { token, actor: (await sessionActor(db, token))! };
+}
+
+export async function checkPassword(db: Db, userId: string, password: string): Promise<boolean> {
+  const [user] = await db.query<{ hash: string | null }>("SELECT password_hash AS hash FROM users WHERE id = $1", [userId]);
+  return verifyPassword(password, user?.hash ?? (await decoy));
+}
+
+/** For when the phone is lost or text messages don't arrive. Each code works once. */
+export async function createRecoveryCodes(sql: Sql, userId: string): Promise<string[]> {
+  const codes = Array.from({ length: 6 }, () => Array.from({ length: 10 }, () => ALPHABET[randomInt(ALPHABET.length)]).join(""));
+  await sql.query("UPDATE users SET recovery_hashes = $2 WHERE id = $1", [userId, JSON.stringify(codes.map(hashToken))]);
+  return codes.map((c) => `${c.slice(0, 5)}-${c.slice(5)}`);
+}
+export async function useRecoveryCode(db: Db, userId: string, code: string): Promise<boolean> {
+  const hash = hashToken(normalizeCode(code));
+  // Removing the code and checking it is one statement.
+  return (await db.query("UPDATE users SET recovery_hashes = recovery_hashes - $2::text WHERE id = $1 AND recovery_hashes ? $2::text RETURNING id", [userId, hash])).length > 0;
 }
 
 export const logout = (db: Db, token: string) => db.query("DELETE FROM sessions WHERE token_hash = $1", [hashToken(token)]);
