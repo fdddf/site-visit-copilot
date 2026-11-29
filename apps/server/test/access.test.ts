@@ -407,8 +407,10 @@ test("phone numbers need a country code", () => {
 });
 
 test("spoken instructions are short, made once, and never describe the house", async () => {
-  const slot = { partTitle: "Open meter cabinet (all doors)", itemTitle: "", description: "Open meter cabinet. Step back until the whole cabinet is visible. " + "Very long text ".repeat(20) };
+  const slot = { partTitle: "Open meter cabinet (all doors)", itemTitle: "", help: "Open meter cabinet. Step back until the whole cabinet is visible. " + "Very long text ".repeat(20) };
   assert.equal(spokenShot(slot), "Open meter cabinet. Step back until the whole cabinet is visible.");
+  const meter = { partTitle: "Meter 1.8.0 (readable meter number)", itemTitle: "", help: "Take a clear photo of the meter number and the current 1.8.0 reading (consumption)." };
+  assert.equal(spokenShot(meter), "Meter 1.8.0. Take a clear photo of the meter number and the current 1.8.0 reading.");
   const check = { verdict: "retake" as const, message: "Too dark", caption: "Asbestos roof", fits: [] };
   assert.equal(spokenCheck(check, slot), "Please take this photo again: Open meter cabinet. Too dark.");
   const speech = new Speech(storage, async (text) => {

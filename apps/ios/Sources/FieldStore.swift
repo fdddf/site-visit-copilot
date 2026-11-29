@@ -158,10 +158,10 @@ final class FieldStore {
     // MARK: Capturing
 
     /// Saves the file and its record on the phone. Only after that does the upload start.
-    func add(_ data: Data, kind: Capture.Kind, visitID: String, shotID: String? = nil, taskID: String? = nil) throws {
+    func add(_ data: Data, kind: Capture.Kind, visitID: String, shotID: String? = nil, taskID: String? = nil, consentAt: Date? = nil) throws {
         if let storageProblem { throw APIError(status: 0, message: storageProblem) }
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let capture = Capture(id: UUID().uuidString.lowercased(), visitID: visitID, kind: kind, shotID: shotID, taskID: taskID, capturedAt: .now, sha256: hash)
+        let capture = Capture(id: UUID().uuidString.lowercased(), visitID: visitID, kind: kind, shotID: shotID, taskID: taskID, capturedAt: .now, sha256: hash, consentAt: consentAt)
         try files.write(data, to: files.url(for: capture))
         do {
             try files.save(.init(visits: visits, captures: captures + [capture], finishing: finishing))
@@ -180,6 +180,17 @@ final class FieldStore {
         save()
         await uploader.cancel(id: capture.id)
         files.remove(capture)
+    }
+
+    /// For recordings and documents, for example when someone withdraws their agreement. The server has to confirm it first.
+    func delete(_ asset: RemoteAsset, visitID: String) async {
+        guard let api else { return }
+        do {
+            let visit = try await api.deleteAsset(visitID: visitID, assetID: asset.id)
+            captures.filter { $0.id == asset.id }.forEach(files.remove)
+            captures.removeAll { $0.id == asset.id }
+            replace(visit)
+        } catch { handle(error, showsMessage: true) }
     }
 
     private func startUploads() async {
@@ -286,6 +297,8 @@ final class FieldStore {
             return nil
         }
     }
+    func spokenInstructions(visitID: String, shotID: String) async -> Data? { try? await api?.spokenInstructions(visitID: visitID, shotID: shotID) }
+    func spokenCheck(visitID: String, assetID: String) async -> Data? { try? await api?.spokenCheck(visitID: visitID, assetID: assetID) }
     func photoData(visitID: String, assetID: String) async -> Data? {
         if let capture = captures.first(where: { $0.id == assetID }), let data = try? Data(contentsOf: files.url(for: capture)) { return data }
         return try? await api?.content(visitID: visitID, assetID: assetID)

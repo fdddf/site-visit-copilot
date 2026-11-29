@@ -116,6 +116,11 @@ nonisolated struct API: Sendable {
         try Self.decoder.decode(Visit.self, from: try await Self.send(request("visits/\(visitID)/tasks/\(taskID)/skip", method: "POST", body: ["reason": reason])))
     }
     func spokenSteps(_ id: String) async throws -> Data { try await Self.send(request("visits/\(id)/steps.wav")) }
+    func spokenInstructions(visitID: String, shotID: String) async throws -> Data { try await Self.send(request("visits/\(visitID)/shots/\(shotID)/speech.wav")) }
+    func spokenCheck(visitID: String, assetID: String) async throws -> Data { try await Self.send(request("visits/\(visitID)/assets/\(assetID)/speech.wav")) }
+    func deleteAsset(visitID: String, assetID: String) async throws -> Visit {
+        try Self.decoder.decode(Visit.self, from: try await Self.send(request("visits/\(visitID)/assets/\(assetID)", method: "DELETE")))
+    }
     func content(visitID: String, assetID: String) async throws -> Data { try await Self.send(request("visits/\(visitID)/assets/\(assetID)")) }
 
     func uploadRequest(for capture: Capture) throws -> URLRequest {
@@ -127,9 +132,10 @@ nonisolated struct API: Sendable {
         ]
         if let shot = capture.shotID { query.append(URLQueryItem(name: "slot", value: shot)) }
         if let task = capture.taskID { query.append(URLQueryItem(name: "task", value: task)) }
+        if let consent = capture.consentAt { query.append(URLQueryItem(name: "consentAt", value: consent.formatted(ServerDate.style))) }
         request.url?.append(queryItems: query)
         request.setValue(capture.sha256, forHTTPHeaderField: "X-Content-SHA256")
-        request.setValue(capture.kind == .photo ? "image/jpeg" : "audio/wav", forHTTPHeaderField: "Content-Type")
+        request.setValue(capture.kind.mimeType, forHTTPHeaderField: "Content-Type")
         return request
     }
 }

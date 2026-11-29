@@ -26,7 +26,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
         NSCameraUsageDescription: Take the photos your office needs from this visit.
-        NSMicrophoneUsageDescription: Record spoken notes during a visit. They are turned into text for your office.
+        NSMicrophoneUsageDescription: Record voice notes, or the conversation if everyone agrees. They are turned into text for your office.
+        UIBackgroundModes: [audio]
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
         CFBundleURLTypes:
           - CFBundleURLName: com.mzjpg.sitevisit.pair

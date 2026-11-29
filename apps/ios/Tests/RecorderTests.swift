@@ -26,4 +26,42 @@ struct RecorderTests {
         #expect(data.prefix(4) == Data("RIFF".utf8) && data.dropFirst(8).prefix(4) == Data("WAVE".utf8))
         #expect(data.count > 24_000) // at least half a second of 24 kHz, 16-bit mono
     }
+
+    /// The camera keeps running during a recording, and our own voice must never end up in it.
+    @Test(.enabled(if: canRecord)) func conversationsAreSavedWithConsentAndSilenceTheGuide() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = FieldStore(files: try LocalFiles(root: root), connection: nil)
+        let guide = VoiceGuide(folder: root)
+        let conversation = ConversationRecorder()
+        let consentAt = Date.now
+        #expect(await conversation.start(visitID: "v", consentAt: consentAt, store: store, guide: guide) == nil)
+        try #require(conversation.isRecording)
+        #expect(guide.isMuted)
+        guide.play(Data()) // ignored, and doesn't stop the recording
+        try await Task.sleep(for: .seconds(2))
+        #expect(conversation.isRecording)
+        conversation.stop()
+        #expect(!guide.isMuted)
+        let capture = try #require(store.captures.first)
+        #expect(capture.kind == .conversation && capture.consentAt == consentAt && capture.fileName.hasSuffix(".m4a"))
+        let data = try Data(contentsOf: store.fileURL(capture))
+        #expect(data.dropFirst(4).prefix(4) == Data("ftyp".utf8))
+        #expect(data.count > 2_000)
+
+        // Playback has to work right after a recording has used the microphone.
+        let player = try guide.startPlayback(silence)
+        #expect(player.isPlaying)
+        player.stop()
+    }
+
+    /// 0.5 seconds of 24 kHz, 16-bit mono WAV.
+    private var silence: Data {
+        func bytes(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        func bytes(_ value: UInt16) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        let length: UInt32 = 24_000
+        var data = Data("RIFF".utf8) + bytes(36 + length) + Data("WAVEfmt ".utf8) + bytes(UInt32(16))
+        data += bytes(UInt16(1)) + bytes(UInt16(1)) + bytes(UInt32(24_000)) + bytes(UInt32(48_000)) + bytes(UInt16(2)) + bytes(UInt16(16))
+        return data + Data("data".utf8) + bytes(length) + Data(count: Int(length))
+    }
 }

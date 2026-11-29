@@ -58,7 +58,7 @@ export function photoCheck(photo: Stage1Result, hintPartId: string | null): Phot
   if (!o.quality.usable) return { verdict: "retake", message: o.quality.note || "The photo can't be used", caption, fits };
   if (hintPartId) {
     const match = o.slotMatches.find((m) => m.partId === hintPartId && m.confidence >= MIN_SLOT_CONFIDENCE);
-    if (!match) return { verdict: "wrong_subject", message: "This photo doesn't seem to show what was asked for", caption, fits };
+    if (!match) return { verdict: "wrong_subject", message: "This photo doesn't seem to show what was asked for.", caption, fits };
     if (match.unmet.trim()) return { verdict: "retake", message: match.unmet.trim(), caption, fits };
   }
   return { verdict: "ok", message: "", caption, fits };

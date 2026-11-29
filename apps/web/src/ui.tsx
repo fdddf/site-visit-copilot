@@ -33,7 +33,7 @@ export const LEVEL: Record<Flag["level"], { label: string; style: string }> = {
 
 /** Why an item has its status, in words a planner understands. */
 export const RULES: Record<string, string> = {
-  no_evidence: "Not visible in any photo and not discussed.",
+  no_evidence: "Nothing in the photos, conversations or documents answers this.",
   no_model_answer: "The analysis skipped this question. Run it again.",
   upstream_error: "Some photos or conversations could not be analysed.",
   unusable_photo: "Only an unusable photo shows this.",
@@ -47,9 +47,9 @@ export const RULES: Record<string, string> = {
   speakers_disagree: "Statements in the conversation disagree.",
   customer_not_confirmed: "Suggested by someone else. The customer hasn't clearly agreed.",
   customer_declined: "The customer turned this down.",
-  sources_combined: "Based on photos and conversation.",
+  sources_combined: "Based on photos together with conversations or documents.",
   photo_only: "Based on photos only.",
-  conversation_only: "Based on the conversation only.",
+  conversation_only: "Based on conversations or documents only.",
   verifier_rejected: "The double-check found that the evidence doesn't answer this exact question.",
   not_verified: "This answer could not be double-checked.",
   hidden_by_condition: "Hidden by a condition in the checklist.",

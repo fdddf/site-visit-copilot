@@ -27,6 +27,8 @@ nonisolated struct Shot: Codable, Identifiable, Hashable, Sendable {
     let required: Bool
     /// The last full check found a suitable photo, even if it was taken for something else.
     let covered: Bool
+    /// Changes with the spoken instructions, so saved audio is used until then. Nil if the server can't speak.
+    var speech: String? = nil
 }
 
 /// Something the office sent back.
@@ -52,6 +54,19 @@ nonisolated struct RemoteAsset: Codable, Identifiable, Equatable, Sendable {
     let capturedAt: Date
     let check: PhotoCheck?
     let transcript: String?
+    /// Whether a recording or document has been turned into text.
+    var read: Bool? = nil
+    var speakers: Int? = nil
+
+    /// Still being checked or read, so the results don't include it yet.
+    var isPending: Bool {
+        switch kind {
+        case .photo: check == nil
+        case .voice: transcript == nil
+        case .conversation, .document: read == false
+        case .other: false
+        }
+    }
 }
 
 nonisolated struct Check: Codable, Equatable, Sendable {
@@ -75,7 +90,27 @@ nonisolated struct Check: Codable, Equatable, Sendable {
 
 /// One photo or recording. It is saved here first and only then uploaded, with an id that never changes.
 nonisolated struct Capture: Codable, Identifiable, Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case photo, voice }
+    enum Kind: String, Codable, Sendable {
+        case photo, voice, conversation, document, other
+        /// A newer server may know more kinds. One unknown file mustn't hide the whole list.
+        init(from decoder: any Decoder) throws {
+            self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
+        }
+        var mimeType: String {
+            switch self {
+            case .photo, .document, .other: "image/jpeg"
+            case .voice: "audio/wav"
+            case .conversation: "audio/mp4"
+            }
+        }
+        var fileExtension: String {
+            switch self {
+            case .photo, .document, .other: ".jpg"
+            case .voice: ".wav"
+            case .conversation: ".m4a"
+            }
+        }
+    }
     enum State: Codable, Equatable, Sendable {
         case waiting
         case uploaded
@@ -89,9 +124,11 @@ nonisolated struct Capture: Codable, Identifiable, Equatable, Sendable {
     let taskID: String?
     let capturedAt: Date
     let sha256: String
+    /// When the worker confirmed that everyone agreed to being recorded.
+    var consentAt: Date? = nil
     var state: State = .waiting
 
-    var fileName: String { id + (kind == .photo ? ".jpg" : ".wav") }
+    var fileName: String { id + kind.fileExtension }
 }
 
 // MARK: - Derived state

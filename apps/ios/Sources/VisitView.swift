@@ -7,6 +7,7 @@ struct CaptureTarget: Identifiable, Hashable {
     let title: String
     let help: String
     var isRetake = false
+    var kind = Capture.Kind.photo
     var id: String { (shotID ?? "free") + (taskID ?? "") }
 
     /// The next photo to take: retakes first, then required photos in checklist order.
@@ -106,6 +107,9 @@ struct ShotSheet: View {
 
 struct VisitView: View {
     @Environment(FieldStore.self) private var store
+    @Environment(VoiceGuide.self) private var guide
+    @Environment(ConversationRecorder.self) private var conversation
+    @State private var isAskingConsent = false
     let visitID: String
     @State private var target: CaptureTarget?
     @State private var noteTask: FollowUp?
@@ -148,10 +152,22 @@ struct VisitView: View {
             .listStyle(.insetGrouped)
             .navigationTitle(visit.customer)
             .refreshable { await store.refresh(visitID) }
+            .safeAreaInset(edge: .top) {
+                if conversation.isRecording { RecordingBar().padding(.horizontal).padding(.vertical, 8).background(.bar) }
+            }
             .safeAreaInset(edge: .bottom) {
                 VisitActions(status: visit.status, isWaitingToSend: store.finishing.contains(visitID), waiting: store.waitingCount(for: visitID),
                              addPhoto: { target = CaptureTarget(shotID: nil, taskID: nil, title: String(localized: "Extra photo"), help: String(localized: "Anything else the office should see")) },
-                             addNote: { isRecording = true }, finish: { isFinishing = true },
+                             addDocument: {
+                                 target = CaptureTarget(shotID: nil, taskID: nil, title: String(localized: "Document"),
+                                                        help: String(localized: "A bill, invoice or quote. Fill the picture, avoid reflections and hold still."), kind: .document)
+                             },
+                             addNote: { isRecording = true }, isConversationRunning: conversation.isRecording,
+                             addConversation: { isAskingConsent = true },
+                             finish: {
+                                 conversation.stop() // everything that was said has to be part of the check
+                                 isFinishing = true
+                             },
                              keepWorking: { store.cancelFinish(visitID) })
             }
             .fullScreenCover(item: $target) { CameraScreen(visitID: visitID, target: $0) }
@@ -161,6 +177,8 @@ struct VisitView: View {
                     target = CaptureTarget(shotID: shot.id, taskID: nil, title: shot.title, help: shot.help)
                 }
             }
+            .sheet(isPresented: $isAskingConsent) { ConsentSheet(visitID: visitID) }
+            .task(id: visit.shots) { await guide.prepare(visit, store: store) }
             .sheet(isPresented: $isRecording) { RecorderView(visitID: visitID, taskID: nil, prompt: "Say what you saw or what the customer told you.") }
             .sheet(item: $noteTask) { RecorderView(visitID: visitID, taskID: $0.id, prompt: "\($0.title)\n\($0.instructions)") }
             .sheet(isPresented: $isFinishing, onDismiss: {
@@ -188,11 +206,15 @@ struct VisitView: View {
     }
 
     private func isWaitingForServer(_ visit: Visit, _ captures: [Capture]) -> Bool {
-        visit.check.running || visit.assets.contains { $0.kind == .photo ? $0.check == nil : $0.transcript == nil }
+        visit.check.running || visit.assets.contains(where: \.isPending)
             || captures.contains { $0.state == .waiting }
     }
     private func open(_ task: FollowUp, in visit: Visit) {
-        guard task.kind == .photo else { return noteTask = task }
+        guard task.kind == .photo else {
+            // Both need the microphone.
+            if conversation.isRecording { store.message = String(localized: "Stop the conversation recording first.") } else { noteTask = task }
+            return
+        }
         let shot = visit.shots.first { $0.id == task.slot }
         target = CaptureTarget(shotID: task.slot, taskID: task.id, title: task.title, help: task.instructions.isEmpty ? (shot?.help ?? "") : task.instructions)
     }
@@ -346,12 +368,14 @@ struct ShotStatus: View {
 }
 
 struct ExtrasSection: View {
+    @Environment(FieldStore.self) private var store
+    @State private var deleting: RemoteAsset?
     let visitID: String
     let assets: [RemoteAsset]
     let captures: [Capture]
 
     private var remoteIDs: Set<String> { Set(assets.map(\.id)) }
-    private var notes: [RemoteAsset] { assets.filter { $0.kind == .voice } }
+    private var notes: [RemoteAsset] { assets.filter { $0.kind != .photo } }
     private var extraPhotoIDs: [String] {
         assets.filter { $0.kind == .photo && $0.slot == nil }.map(\.id)
             + captures.filter { $0.kind == .photo && $0.shotID == nil && !remoteIDs.contains($0.id) }.map(\.id)
@@ -360,19 +384,31 @@ struct ExtrasSection: View {
         captures.filter { capture in
             if remoteIDs.contains(capture.id) { return false }
             if case .rejected = capture.state { return true }
-            return capture.kind == .voice
+            return capture.kind != .photo
         }
     }
 
     var body: some View {
         if !notes.isEmpty || !unsent.isEmpty {
-            Section("Voice notes and unsent files") {
+            Section("Recordings, documents and unsent files") {
                 ForEach(notes) { note in
-                    Label {
-                        if let text = note.transcript { Text(text.isEmpty ? String(localized: "No speech was recognised") : text) } else { Text("Turning speech into text…").foregroundStyle(.secondary) }
-                    } icon: { Image(systemName: "waveform") }
+                    MaterialRow(asset: note)
+                        .swipeActions { Button("Delete") { deleting = note }.tint(.red) }
+                        .accessibilityAction(named: "Delete") { deleting = note }
+                        .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { deleting = note } }
                 }
                 ForEach(unsent) { UnsentCaptureRow(capture: $0) }
+            }
+        }
+        if let deleting {
+            Section {
+                Text("Delete this for good? It's also removed at the office, together with everything that was quoted from it.").font(.headline)
+                MaterialRow(asset: deleting)
+                Button("Delete", role: .destructive) {
+                    self.deleting = nil
+                    Task { await store.delete(deleting, visitID: visitID) }
+                }
+                Button("Keep it") { self.deleting = nil }
             }
         }
         if !extraPhotoIDs.isEmpty {
@@ -384,6 +420,36 @@ struct ExtrasSection: View {
                 }
                 .scrollIndicators(.hidden)
             }
+        }
+    }
+}
+
+struct MaterialRow: View {
+    let asset: RemoteAsset
+
+    private var symbol: String {
+        switch asset.kind {
+        case .conversation: "person.2.wave.2"
+        case .document: "doc.text"
+        default: "waveform"
+        }
+    }
+
+    var body: some View {
+        Label {
+            if let check = asset.check, check.verdict == .retake {
+                Text(check.message).foregroundStyle(.attention)
+            } else if asset.isPending {
+                Text(asset.kind == .document ? "Reading the document…" : "Turning speech into text…").foregroundStyle(.secondary)
+            } else if asset.kind == .conversation, let speakers = asset.speakers, speakers > 0 {
+                Text("Conversation, \(speakers) speakers recognised")
+            } else if let text = asset.transcript, !text.isEmpty {
+                Text(verbatim: text).lineLimit(4)
+            } else {
+                Text(asset.kind == .document ? "No text was found" : "No speech was recognised")
+            }
+        } icon: {
+            Image(systemName: symbol)
         }
     }
 }
@@ -418,7 +484,10 @@ struct VisitActions: View {
     let isWaitingToSend: Bool
     let waiting: Int
     let addPhoto: () -> Void
+    let addDocument: () -> Void
     let addNote: () -> Void
+    let isConversationRunning: Bool
+    let addConversation: () -> Void
     let finish: () -> Void
     let keepWorking: () -> Void
 
@@ -430,8 +499,17 @@ struct VisitActions: View {
                 Button("Keep working on this visit", action: keepWorking).frame(minHeight: 44)
             } else if status.acceptsCaptures {
                 HStack(spacing: 6) {
-                    BarButton(title: "Photo", systemImage: "camera", action: addPhoto).accessibilityLabel("Add another photo")
-                    BarButton(title: "Note", systemImage: "mic", action: addNote).accessibilityLabel("Record a voice note")
+                    Menu {
+                        Button("Voice note", systemImage: "mic", action: addNote).disabled(isConversationRunning)
+                        Button("Document", systemImage: "doc.text.viewfinder", action: addDocument)
+                        Button("Another photo", systemImage: "camera", action: addPhoto)
+                    } label: {
+                        BarLabel(title: "Add", systemImage: "plus")
+                    }
+                    .accessibilityLabel("Add a note, document or photo")
+                    Button(action: addConversation) { BarLabel(title: "Record", systemImage: "person.2.wave.2") }
+                        .disabled(isConversationRunning)
+                        .accessibilityLabel("Record the conversation")
                     Button("Check and finish", action: finish).buttonStyle(.primary).padding(.leading, 6)
                 }
             } else {
@@ -444,18 +522,16 @@ struct VisitActions: View {
     }
 }
 
-struct BarButton: View {
+struct BarLabel: View {
     let title: LocalizedStringKey
     let systemImage: String
-    let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: systemImage).font(.title3)
-                Text(title).font(.caption2.weight(.medium))
-            }
-            .frame(width: 58, height: 56)
+        VStack(spacing: 3) {
+            Image(systemName: systemImage).font(.title3)
+            Text(title).font(.caption2.weight(.medium))
         }
+        .frame(width: 58, height: 56)
+        .contentShape(.rect)
     }
 }

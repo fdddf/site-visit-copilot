@@ -111,4 +111,30 @@ struct FieldTests {
             for x in stride(from: 0, to: 180, by: 12) { context.fill(CGRect(x: x, y: 0, width: 6, height: 140)) }
         } == nil)
     }
+
+    @Test func olderCapturesAndNewKindsCanBeRead() throws {
+        let old = #"{"id":"a","visitID":"v","kind":"voice","capturedAt":0,"sha256":"","state":{"waiting":{}}}"#
+        #expect(try JSONDecoder().decode(Capture.self, from: Data(old.utf8)).consentAt == nil)
+        let new = #"{"id":"a","kind":"hologram","slot":null,"taskId":null,"capturedAt":"2026-11-29T08:00:00.000Z","check":null}"#
+        let asset = try API.decoder.decode(RemoteAsset.self, from: Data(new.utf8))
+        #expect(asset.kind == .other && !asset.isPending)
+        let reading = #"{"id":"a","kind":"document","slot":null,"taskId":null,"capturedAt":"2026-11-29T08:00:00.000Z","check":null,"read":false}"#
+        #expect(try API.decoder.decode(RemoteAsset.self, from: Data(reading.utf8)).isPending)
+    }
+
+    @Test func conversationUploadsCarryTheAgreement() throws {
+        let connection = Connection(server: try #require(URL(string: "https://office.example")), token: "t", name: "Tom")
+        let capture = Capture(id: "a", visitID: "v", kind: .conversation, shotID: nil, taskID: nil, capturedAt: .now, sha256: "", consentAt: Date(timeIntervalSince1970: 0))
+        let request = try API(connection: connection).uploadRequest(for: capture)
+        let query = URLComponents(url: try #require(request.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(query.first { $0.name == "consentAt" }?.value == "1970-01-01T00:00:00.000Z")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "audio/mp4")
+    }
+
+    @Test func spokenInstructionFilesStayInTheirFolder() {
+        let guide = VoiceGuide(folder: folder())
+        #expect(guide.cacheFile("0a1b2c") != nil)
+        #expect(guide.cacheFile("../state") == nil)
+        #expect(guide.cacheFile("") == nil)
+    }
 }

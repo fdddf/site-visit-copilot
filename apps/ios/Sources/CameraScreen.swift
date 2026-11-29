@@ -108,6 +108,8 @@ final class CameraModel {
 
 struct CameraScreen: View {
     @Environment(FieldStore.self) private var store
+    @Environment(VoiceGuide.self) private var guide
+    @Environment(ConversationRecorder.self) private var conversation
     @Environment(\.dismiss) private var dismiss
     let visitID: String
     @State private var target: CaptureTarget
@@ -116,6 +118,9 @@ struct CameraScreen: View {
     @State private var saved: String?
     /// Photos the worker chose to skip in this session, so "next" moves on.
     @State private var skipped: Set<String> = []
+    /// Photos that had already been checked when the camera opened, or whose result has been announced.
+    @State private var announced: Set<String> = []
+    @State private var feedback: PhotoFeedback?
 
     init(visitID: String, target: CaptureTarget) {
         self.visitID = visitID
@@ -129,6 +134,22 @@ struct CameraScreen: View {
         // The photo just taken is still being checked, so it counts as done for now.
         return CaptureTarget.next(in: visit, captures: store.captures(for: visitID), skipping: skipped.union([shotID].compactMap(\.self)))
     }
+    private func speakTarget() {
+        guard let visit = store.visit(visitID), let shot = visit.shots.first(where: { $0.id == target.shotID }) else { return guide.stop() }
+        guide.speak(shot, visitID: visitID, store: store)
+    }
+    /// The check of the previous photo arrives while the worker is already at the next one.
+    private func announceChecks() {
+        guard let visit = store.visit(visitID) else { return }
+        for asset in visit.assets where asset.kind == .photo && !announced.contains(asset.id) {
+            guard let check = asset.check else { continue }
+            announced.insert(asset.id)
+            guard check.verdict != .ok, let shot = visit.shots.first(where: { $0.id == asset.slot }),
+                  case .retake = ShotState.of(shot, assets: visit.assets, captures: store.captures(for: visitID)) else { continue }
+            feedback = PhotoFeedback(shot: shot, message: check.message)
+            guide.speakCheck(of: asset.id, visitID: visitID, store: store)
+        }
+    }
     private var progress: VisitProgress? { store.visit(visitID).map { VisitProgress(visit: $0, captures: store.captures(for: visitID)) } }
 
     var body: some View {
@@ -138,11 +159,18 @@ struct CameraScreen: View {
                 PhotoReview(photo: photo, retake: { model.photo = nil }, use: { save(photo) })
             } else {
                 VStack(spacing: 0) {
-                    CameraGuide(title: target.title, help: target.help, isRetake: target.isRetake, progress: isGuided ? progress : nil, saved: saved, close: { dismiss() },
+                    CameraGuide(title: target.title, help: target.help, isRetake: target.isRetake, progress: isGuided ? progress : nil, saved: saved, canSpeak: target.shotID != nil, repeatInstructions: speakTarget, close: { dismiss() },
                                 skip: isGuided ? {
                                     skipped.insert(target.shotID ?? "")
                                     if let next = next(after: target.shotID) { target = next } else { dismiss() }
                                 } : nil)
+                    if let feedback {
+                        FeedbackBanner(feedback: feedback) {
+                            target = CaptureTarget(shotID: feedback.shot.id, taskID: nil, title: feedback.shot.title, help: feedback.shot.help, isRetake: true)
+                            skipped.remove(feedback.shot.id)
+                            self.feedback = nil
+                        } dismiss: { self.feedback = nil }
+                    }
                     CameraContent(phase: model.phase, session: model.camera.session)
                     CameraControls(canShoot: model.phase == .ready && !model.isBusy, isFlashOn: $model.isFlashOn, pickedItem: $pickedItem) {
                         Task { await model.shoot() }
@@ -151,8 +179,26 @@ struct CameraScreen: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .task { await model.start() }
-        .onDisappear { model.camera.stop() }
+        .task {
+            announced = Set(store.visit(visitID)?.assets.filter { $0.check != nil }.map(\.id) ?? [])
+            speakTarget()
+            await model.start()
+        }
+        .task {
+            // The visit screen behind the camera may be paused, so the camera looks for results itself.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled, store.visit(visitID)?.assets.contains(where: \.isPending) == true || store.waitingCount(for: visitID) > 0 else { continue }
+                await store.refresh(visitID)
+            }
+        }
+        .onChange(of: target) { speakTarget() }
+        .onChange(of: store.visit(visitID)?.assets) { announceChecks() }
+        .onChange(of: model.photo != nil) { _, isReviewing in if isReviewing { guide.stop() } }
+        .onDisappear {
+            model.camera.stop()
+            guide.stop()
+        }
         .onChange(of: pickedItem) { _, item in
             guard let item else { return }
             pickedItem = nil
@@ -164,7 +210,7 @@ struct CameraScreen: View {
 
     private func save(_ photo: PreparedPhoto) {
         do {
-            try store.add(photo.jpeg, kind: .photo, visitID: visitID, shotID: target.shotID, taskID: target.taskID)
+            try store.add(photo.jpeg, kind: target.kind, visitID: visitID, shotID: target.shotID, taskID: target.taskID)
             guard let next = next(after: target.shotID) else { return dismiss() }
             saved = target.title
             model.photo = nil
@@ -179,12 +225,46 @@ struct CameraScreen: View {
     }
 }
 
+/// What the AI said about a photo taken earlier in this session.
+struct PhotoFeedback: Equatable {
+    let shot: Shot
+    let message: String
+}
+
+struct FeedbackBanner: View {
+    let feedback: PhotoFeedback
+    let retake: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Take again: \(feedback.shot.title)", systemImage: "arrow.counterclockwise").font(.headline)
+            Text(feedback.message).font(.subheadline)
+            HStack {
+                Button("Retake now", action: retake).font(.headline).frame(minHeight: 44)
+                Spacer()
+                Button("Later", action: dismiss).frame(minWidth: 60, minHeight: 44, alignment: .trailing)
+            }
+        }
+        .foregroundStyle(.black)
+        .padding(.horizontal)
+        .padding(.top, 12)
+        .background(Color.attention, in: .rect(cornerRadius: 14))
+        .padding(.horizontal, 10)
+        .padding(.bottom, 10)
+    }
+}
+
 struct CameraGuide: View {
+    @Environment(VoiceGuide.self) private var guide
+    @Environment(ConversationRecorder.self) private var conversation
     let title: String
     let help: String
     let isRetake: Bool
     let progress: VisitProgress?
     let saved: String?
+    let canSpeak: Bool
+    let repeatInstructions: () -> Void
     let close: () -> Void
     let skip: (() -> Void)?
 
@@ -195,13 +275,29 @@ struct CameraGuide: View {
                 Spacer()
                 if let progress { Text("\(progress.done) of \(progress.total) required").font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.8)) }
                 Spacer()
+                Button {
+                    guide.isOn.toggle()
+                    if guide.isOn { repeatInstructions() }
+                } label: {
+                    Image(systemName: guide.isOn ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Spoken instructions")
+                .accessibilityValue(guide.isOn ? "On" : "Off")
                 if let skip { Button("Skip", action: skip).frame(minWidth: 44, minHeight: 44, alignment: .trailing) }
             }
+            if conversation.isRecording { RecordingBar(note: "Spoken instructions are off while recording.") }
             if let saved {
                 Label("Saved: \(saved)", systemImage: "checkmark.circle.fill").font(.subheadline).foregroundStyle(Color(red: 0.5, green: 0.88, blue: 0.77))
                     .transition(.opacity)
             }
-            Text(isRetake ? "Retake: \(title)" : title).font(.title3.bold())
+            HStack(alignment: .top) {
+                Text(isRetake ? "Retake: \(title)" : title).font(.title3.bold())
+                Spacer(minLength: 0)
+                if canSpeak, guide.isOn, !conversation.isRecording {
+                    Button(action: repeatInstructions) { Image(systemName: "gobackward").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Repeat the instructions")
+                }
+            }
             if !help.isEmpty { Text(help).font(.subheadline).foregroundStyle(.white.opacity(0.8)).lineLimit(3) }
         }
         .foregroundStyle(.white)

@@ -1,26 +1,33 @@
 # Site Visit Copilot
 
 **Get it right on the first visit.** An iPhone app guides field workers through a home visit and checks every photo on
-site. AI compares photos and conversations and fills the installer's checklist, with evidence for every answer. The
-planner reviews it, sends open points back to the worker, approves it and exports it. Built for the Reonic track at
+site. AI compares photos, conversations and documents and fills the installer's checklist, with evidence for every
+answer. The planner reviews it and asks the worker or the customer for what is missing. Approved visits go to the
+business software. Built for the Reonic track at
 Big Berlin Hack 2026.
 
 It is not another project management tool. It is the quality check between the house and the planning desk.
 
 ```
 Plan visit → guided capture → photo check on site → "before you leave" check → submit
-           → AI comparison → planner review → send back or approve → export
+           → AI comparison → planner review → ask the worker or customer → approve → webhook or export
 ```
 
 **The model proposes, code decides.** Gemini reads photos and conversations. Tested code decides what gets filled in,
 and nothing is filled without evidence.
 
+**A sales proposal is never recorded as the customer's wish.** "I'll put a wallbox in" from the consultant is not a yes
+from the customer. The model points to the sentence in which the customer agrees, and code checks that the customer is
+the one speaking there. Otherwise the planner sees "proposed, not confirmed by the customer".
+
 ## The product
 
 | Part | What it does |
 | --- | --- |
-| **Field app** (`apps/ios`, SwiftUI) | Today's visits, a guided photo list, instant blur and exposure hints, AI feedback on each photo, voice notes, tasks from the office, and a check before leaving that can be read aloud. Photos and recordings are saved first and uploaded in the background. Finishing a visit works offline too. |
-| **Planner workspace** (`apps/web`, React) | A board of all visits, review in checklist order with large photos and original quotes, risks first, one-click conflict decisions, send back, approval, export, team and phones. Updates live. |
+| **Field app** (`apps/ios`, SwiftUI) | Today's visits, a guided photo list, instant blur and exposure hints, spoken instructions for each photo, AI feedback on each photo (also spoken), voice notes, documents, tasks from the office, and a check before leaving. It can record the conversation while photos are taken, after everyone has agreed. Photos and recordings are saved first and uploaded in the background. Finishing a visit works offline too. |
+| **Planner workspace** (`apps/web`, React) | A board of all visits, review in checklist order with large photos and original quotes, risks first, one-click conflict decisions, one place to add any material, approval, export, team, phones and connections. Click a quote to hear it or open its document. Updates live. |
+| **Customer page** (`/customer`) | A customer can add missing photos or answers on their own phone, without an account: a link, plus a code sent by text message. They only see the points they were asked about. |
+| **Connections** | REST API, signed webhooks and an MCP server for AI assistants. |
 | **Server** (`apps/server`, Hono + Postgres) | Companies, roles and phone pairing, a visit workflow with an audit trail, repeat-safe checksummed uploads, and a durable job queue with leases and retries. |
 | **Pipeline** (`packages/core`) | Photo, conversation and reconciliation stages, with the rules that decide every answer. |
 
@@ -28,7 +35,40 @@ How it stays reliable:
 - A visit can't be submitted until the server has **every file the phone captured**, and every follow-up task has new evidence or a reason.
 - If a worker process dies, its job is picked up again. The old process can't save a late result.
 - If something changes during an analysis, the outdated result is dropped and the visit is analysed again.
+- Webhooks are saved together with the approval and retried, so an approval can't get lost on the way. They can arrive twice.
 - Failed calls and failed transcriptions are shown as failures, **never as missing evidence**.
+
+## Any material, no special formats
+
+Under **Materials**, planners drop in what they already have: photos, bills, quotes, PDFs, recordings, or the text of an
+email. The server detects the type from the content. Gemini tells photos of the house from photos of documents, copies
+the relevant text from documents, and writes down recordings with a speaker and a time for each turn. Everything becomes
+the same kind of numbered segment, so quotes, speaker rules and double-checks work the same way. Transcripts in Reonic's
+JSON format can still be imported.
+
+## Connect other software
+
+Admins create connections under **Settings**. Each one has its own token with limited permissions, belongs to one company
+and can be disconnected at any time. **No connection can approve a visit or send anything to a worker or customer.**
+
+**REST** (`Authorization: Bearer svc_…`)
+
+| Request | What it does |
+| --- | --- |
+| `POST /api/v1/visits` | Creates a visit. Repeating it with the same `externalId` returns the first visit. |
+| `GET /api/v1/visits?externalId=…`, `GET /api/v1/visits/:id` | Status, open points, conflicts and risks |
+| `GET /api/v1/visits/:id/export`, `GET /api/v1/visits/:id/photos/:photoId` | The approved checklist with its evidence |
+
+**Webhook:** `visit.approved` contains the whole export. It is signed as described by
+[Standard Webhooks](https://www.standardwebhooks.com). Use `webhook-id` to ignore repeats.
+
+**MCP** (`/mcp`, Streamable HTTP, official TypeScript SDK): `list_visits`, `get_visit` and `get_answers` let an assistant
+answer "Which visits can't be planned yet, and why?" with evidence. `draft_follow_up` writes a suggestion that a planner
+has to review and send. It uses bearer tokens, which is enough for a demo but doesn't implement MCP's OAuth 2.1
+authorization yet.
+
+These are our own interfaces. **They are not connected to Reonic's API.** They use Reonic's checklist format and ids, so a
+connector could be built once we have access to it.
 
 ## Run it
 
@@ -36,7 +76,7 @@ Needs Node 24+ and pnpm 9.
 
 ```bash
 pnpm install
-cp .env.example .env      # add GEMINI_API_KEY; GRADIUM_API_KEY is needed for voice notes
+cp .env.example .env      # add GEMINI_API_KEY; GRADIUM_API_KEY for voice, VONAGE_* for text messages
 pnpm start                # http://localhost:8787
 ```
 
@@ -47,7 +87,7 @@ The Reonic dataset is not part of this repository. Unpack it and point `REONIC_D
 the default checklist. Without it, upload a checklist when planning a visit, for example
 `fixtures/checklists/conditional.json`.
 
-ClickHouse and Tavily are optional. Without a key, their features are switched off.
+Gradium, Vonage, ClickHouse and Tavily are optional. Without a key, their features are switched off.
 
 **Field app:** needs Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
@@ -70,6 +110,8 @@ doesn't allow IAM changes, so it uses the default service account (`SERVICE_ACCO
 | `pnpm run api` + `pnpm dev` | Server and web app with hot reload |
 | `pnpm test`, `pnpm typecheck` | Tests and types (iOS tests run in Xcode) |
 | `pnpm eval` | Score the pipeline against the test visits |
+| `pnpm eval --visits h1,h2` | Score the held-out conversations |
+| `pnpm listen --visit h1` | Test telling speakers apart on generated speech (needs ffmpeg) |
 | `pnpm visit v1` | Run one test visit in the terminal (`--checklist <file>` for another checklist) |
 | `pnpm models` | List the Gemini models your key can use |
 
@@ -77,8 +119,10 @@ doesn't allow IAM changes, so it uses the default service account (`SERVICE_ACCO
 
 1. **Photos** (`stage1`): one photo per call, so a finding can't end up on the wrong photo. Returns category, quality,
    matching checklist slots, unmet slot requirements, observations and hazards, all from fixed vocabularies.
-2. **Conversation** (`stage2`): speaker roles and claims from transcripts and voice notes. Code checks that each quote
-   really appears in the cited segments. Also finds photos the consultant said they took.
+2. **Conversations and documents** (`intake`, `stage2`): recordings and documents become segments, then speaker roles and
+   claims. Code checks that each quote really appears in the cited segments. Each claim also says whether it is about
+   this customer or somebody else (a brother's offer), and whether the customer agreed. Also finds photos the consultant
+   said they took.
 3. **Reconciliation** (`stage3`)
    - Items that conditions depend on are answered first. Code then works out which parts of the checklist are visible.
    - For each item the model gives one reading from photos and one from the conversation, with evidence ids.
@@ -93,7 +137,9 @@ doesn't allow IAM changes, so it uses the default service account (`SERVICE_ACCO
 | Clear photo against a statement | `conflict`, photo suggested |
 | Consultant's on-site check against a photo | `conflict`, on-site check suggested |
 | Unclear photo against a statement | `needs_human` |
-| Wishes, plans, ownership | Conversation counts; a difference is a `conflict` |
+| What the customer wants, when, and their budget | Only counts in the customer's own words or with their clear agreement, otherwise `needs_human`. Their own later correction counts. A consultant's voice note may report a decision |
+| Somebody else's house, offer or plan | Never used for this customer |
+| Statements that differ | Only settled by a correction, an on-site check or a document; otherwise `conflict` |
 | Nothing seen or said | `missing`, never guessed |
 | Failed model call | `stage_error`, never shown as "missing" |
 | Planner's answer | Locked. Evidence added later that disagrees raises an alert |
@@ -108,7 +154,7 @@ combines one transcript with matching photos, and two photos are generated (prom
 
 | Check | Result |
 | --- | --- |
-| Answers | 50 of 53 |
+| Answers | 51 of 53 |
 | Photo slots | 31 of 31 |
 | Expected flags raised | 8 of 8 |
 | False alarms avoided | 4 of 4 |
@@ -118,10 +164,25 @@ combines one transcript with matching photos, and two photos are generated (prom
 test, not an estimate of accuracy on new visits. Some expected photo slots were corrected during development after
 re-reading the slot instructions. Not every checklist item has an expected answer.
 
+**Held-out conversations:** `fixtures/heldout` has two conversations we wrote to test the speaker rules. In one, the customer
+never accepts the proposals. In the other, they clearly do. The conversations and expected answers were committed before
+the model first saw them (`f571bf5`). The **first run passed 13 of 13 checks, with no wrong fills**. We then adjusted the rules
+because of the three visits above. A new run again passed 13 of 13, but that one is no longer a blind test. Two short,
+written conversations don't show how well it works in general.
+
+**Telling speakers apart:** we turned both conversations into speech with three Gradium voices. Gemini found all three
+speakers and assigned **38 of 38 turns** correctly. These voices are clean and never talk over each other, so real homes
+will be harder. We haven't measured it on real recordings.
+
 ### Known limitations
 
 - A mid-terrace house is filled in as "Single-family house" (the wrong fill above; we want to check it with an installer).
-- One ownership hint is missed, and one "Apply for a meter?" answer is left to the planner instead of being filled in.
+- One "Apply for a meter?" answer is left to the planner instead of being filled in.
+- The text of a document comes from Gemini. Its quotes are only checked against that text, so check important numbers in
+  the original, which is one click away.
+- If iOS closes the app during a conversation recording, that recording is lost. Recordings are limited to 45 minutes.
+- Deleting a recording removes the file, its text and the current results. Copies in the server's model cache stay until
+  the cache is cleared or a new container starts, and database backups keep them until they expire.
 - Model confidence does not separate right from wrong answers, including the wrong fill. The rules and verifier do that work.
 - Free-text answers need evidence but are not checked by the verifier, and don't raise an alert after being locked.
 - "Photo quality check" items are not yet calculated from the photo results and can be unreliable.
@@ -133,13 +194,25 @@ re-reading the slot instructions. Not every checklist item has an expected answe
 - On a real iPhone, pairing with the cloud server, taking a photo and its AI check were tested by hand, and recording with
   an automated test. Sending a recording from the app, background uploads and recovery after a lost connection still
   have to be tested there.
-- Login and pairing limits are kept in memory, so the cloud setup runs a single instance.
+- Login and pairing limits are kept in memory, so the cloud setup runs a single instance. Limits for text messages are in the database.
+- Webhook signing secrets are stored in the database in clear text, because they are needed to sign each message.
 - The phone checks for news while the app is open. There are no push notifications yet.
 
 ## Privacy and security
 
-- Planners sign in with a password (scrypt) and an HttpOnly, SameSite=Strict session cookie. Changes also need a custom
+- Planners sign in with a password (scrypt), optionally followed by a Vonage code, and an HttpOnly, SameSite=Strict session cookie. Changes also need a custom
   header (CSRF protection). Login and pairing attempts are limited.
+- Two-step sign-in is turned on and off with the password and a code. Six one-time recovery codes help if no message
+  arrives. If Vonage is down, sign-in stays locked except for recovery codes. Codes allow three attempts, and the number
+  of messages per phone is limited.
+- A customer link shows nothing personal before the code is confirmed. Its secret is in the part after `#`, which
+  browsers don't send to the server. It works for 7 days and stops working when the visit is approved. Customers never
+  see results and are told not to open meter cabinets, climb on roofs or touch wiring.
+- **Recordings need everyone's agreement.** The app shows what to say first, and the server rejects a conversation without
+  a recorded confirmation. A recording can be deleted again. We designed this with § 201 of the German Criminal Code in
+  mind, but it isn't legal advice: get legal review before real use.
+- Documents, emails and conversations are treated as data. Assistants can read them through MCP, but can only create drafts.
+- Webhooks only go to public HTTPS addresses. The address is checked again when connecting, and redirects aren't followed.
 - Phones connect with a code that works once, for 10 minutes. The server stores only hashes of codes and tokens. A lost
   phone can be disconnected. The token stays in that phone's Keychain, and the app only accepts HTTPS (except
   `localhost` in the simulator).
@@ -148,19 +221,21 @@ re-reading the slot instructions. Not every checklist item has an expected answe
   still has unsent files can't be connected to another server.
 - The apps re-encode photos before upload, which removes EXIF data such as the GPS position. Uploads are checked by
   content, size and SHA-256, and stored under generated names.
-- Photos and transcripts are sent to Gemini for analysis. Voice recordings, and the text of the spoken check, go to
-  Gradium (EU endpoint by default).
+- Photos, conversation recordings, documents and transcripts are sent to Gemini. Voice notes, and the text that is read
+  aloud, go to Gradium (EU endpoint by default). Vonage receives the phone number that a code is sent to.
 - ClickHouse receives statuses, rules, timings, token counts and technical ids, never answers, quotes or photos. Tavily
   receives only fixed, generic search terms.
-- The spoken check names open photos and questions, never risks or costs, because the customer may be listening.
+- Spoken texts use photo instructions, photo feedback and open points, not detected risks or costs, because the customer may be listening. They are off while a
+  conversation is recorded, so they can't end up in it.
 - API keys stay on the server (Secret Manager in the cloud). A strict Content Security Policy is set.
 
 ## Partner technology
 
 | Partner | Used for | Status |
 | --- | --- | --- |
-| **Google DeepMind** | Gemini 4 Hydrogen for all three stages; Gemini image model for two test photos | Live |
-| **Gradium** | Voice notes become evidence (speech-to-text); the check before leaving is read aloud (text-to-speech) | Live |
+| **Google DeepMind** | Gemini 4 Hydrogen for all three stages, for recordings with several speakers and for documents; Gemini image model for two test photos | Live |
+| **Gradium** | Spoken instructions for every photo, spoken feedback and the check before leaving (text-to-speech); voice notes become evidence (speech-to-text) | Live |
+| **Vonage** | Verify v2: two-step sign-in for planners, and text-message codes for customers | Built; tested with a simulated service, not yet with a real text message |
 | **ClickHouse** | Traces, answer revisions and evaluation history, shown under "Quality" | Live |
 | **Tavily** | Looks up public rules for flags such as asbestos or old meter cabinets | Live |
 

@@ -1,4 +1,3 @@
-import AVFoundation
 import SwiftUI
 
 /// The moment that prevents a second trip: what is still open while the worker is in the house.
@@ -16,7 +15,7 @@ struct FinishView: View {
                 let waiting = store.waitingCount(for: visitID)
                 let canCheck = store.isOnline && !store.isSignedOut && waiting == 0
                 // Photo steps and transcription change the evidence, so wait for them before starting a check.
-                let isReady = canCheck && !visit.assets.contains { $0.kind == .voice && $0.transcript == nil }
+                let isReady = canCheck && !visit.assets.contains { $0.kind != .photo && $0.isPending }
                 List {
                     if !canCheck {
                         OfflineNotice(waiting: waiting, isOnline: store.isOnline)
@@ -139,7 +138,7 @@ struct StepsSection: View {
             } header: {
                 Text("Ask the customer")
             } footer: {
-                Text("Close this screen and record the answers as a voice note.")
+                Text("Close this screen and record the answers as a voice note or conversation.")
             }
         }
     }
@@ -166,7 +165,7 @@ struct StepRow: View {
 struct ReadAloudButton: View {
     @Environment(FieldStore.self) private var store
     let visitID: String
-    @State private var player: AVAudioPlayer?
+    @Environment(VoiceGuide.self) private var guide
     @State private var isLoading = false
 
     var body: some View {
@@ -175,12 +174,10 @@ struct ReadAloudButton: View {
                 isLoading = true
                 defer { isLoading = false }
                 guard let data = await store.spokenSteps(visitID) else { return }
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-                try? AVAudioSession.sharedInstance().setActive(true)
-                player = try? AVAudioPlayer(data: data)
-                player?.play()
+                guide.play(data)
             }
         }
-        .disabled(isLoading)
+        .disabled(isLoading || guide.isMuted)
+        .onDisappear { guide.stop() }
     }
 }

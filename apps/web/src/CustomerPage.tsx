@@ -120,7 +120,8 @@ export function CustomerPage() {
   // After an hour, or with a new link, the code has to be confirmed again. Everything already sent stays saved.
   const sendCode = async () => setChallenge((await call<{ challenge: string }>("POST", "/code", { token })).challenge);
 
-  const answered = view?.tasks.filter((t) => t.answered).length ?? 0;
+  const hasAny = view?.tasks.some((t) => t.answered) ?? false;
+  const answered = view?.tasks.filter((t) => t.answered && t.check?.ok !== false).length ?? 0;
   return (
     <main className="mx-auto min-h-dvh max-w-lg space-y-6 bg-white p-6 text-base sm:my-8 sm:min-h-0 sm:rounded-2xl sm:p-8">
       {error ? <p role="alert">{error}</p> : !intro ? <p className="text-muted">Loading…</p> : done ? (
@@ -165,7 +166,7 @@ export function CustomerPage() {
           </ol>
           <div className="border-t border-line pt-6">
             <ActionForm submit={answered < view.tasks.length ? "Send what I have" : "Send everything"} onSubmit={async () => {
-              if (!answered) throw new Error("Please add at least one photo or answer first");
+              if (!hasAny) throw new Error("Please add at least one photo or answer first");
               await call("POST", "/finish");
               setDone(true);
             }}><p className="text-sm text-muted">You can't change your answers after sending them.</p></ActionForm>

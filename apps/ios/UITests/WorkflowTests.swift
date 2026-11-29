@@ -17,6 +17,7 @@ final class WorkflowTests: XCTestCase {
         guard let code = environment["PAIRING_CODE"], let customer = environment["VISIT"] else { throw XCTSkip("Needs PAIRING_CODE and VISIT") }
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.launchArguments = ["-spokenInstructions", "NO"] // tests stay quiet
         app.launch()
 
         if app.buttons["Enter the code instead"].waitForExistence(timeout: 5) {
@@ -25,7 +26,7 @@ final class WorkflowTests: XCTestCase {
             let server = app.textFields.element(boundBy: 0)
             XCTAssertTrue(server.waitForExistence(timeout: 5))
             server.tap()
-            server.typeText("http://localhost:8787")
+            server.typeText(environment["SERVER"] ?? "http://localhost:8787")
             app.textFields.element(boundBy: 1).tap()
             app.textFields.element(boundBy: 1).typeText(code)
             snapshot("02 Connect")
@@ -44,6 +45,24 @@ final class WorkflowTests: XCTestCase {
         let next = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Next photo'")).firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         snapshot("05 Visit")
+        // Recording stays impossible until the worker confirms that everyone agreed. The test never records.
+        app.buttons["Record the conversation"].tap()
+        let start = app.buttons["Start recording"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertFalse(start.isEnabled)
+        snapshot("05b Agreement")
+        app.switches.firstMatch.switches.firstMatch.tap()
+        XCTAssertTrue(start.isEnabled)
+        app.buttons["Cancel"].tap()
+        app.buttons["Add a note, document or photo"].tap()
+        XCTAssertTrue(app.buttons["Document"].waitForExistence(timeout: 5))
+        snapshot("05c Add")
+        app.buttons["Document"].tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10))
+        let camera = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"].firstMatch
+        if camera.waitForExistence(timeout: 4) { camera.tap() }
+        app.buttons["Done"].tap()
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
 
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"].firstMatch

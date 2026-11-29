@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 struct SiteVisitApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var store: FieldStore?
+    @State private var guide = VoiceGuide()
+    @State private var conversation = ConversationRecorder()
 
     init() {
         // Created at launch, not with the first view: iOS can start the app in the background without any view.
@@ -25,7 +27,7 @@ struct SiteVisitApp: App {
     var body: some Scene {
         WindowGroup {
             if let store {
-                RootView().environment(store)
+                RootView().environment(store).environment(guide).environment(conversation)
             } else {
                 ContentUnavailableView("Storage isn't available", systemImage: "externaldrive.badge.xmark",
                                        description: Text("Free up some space on this phone and open the app again."))

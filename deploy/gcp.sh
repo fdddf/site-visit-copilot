@@ -62,7 +62,7 @@ fi
 has_secret "${NAME}-admin-password" || openssl rand -base64 18 | tr -d '\n' | save_secret "${NAME}-admin-password"
 
 secrets="DATABASE_URL=${NAME}-database-url:latest,ADMIN_PASSWORD=${NAME}-admin-password:latest"
-for key in GEMINI_API_KEY GRADIUM_API_KEY TAVILY_API_KEY CLICKHOUSE_URL CLICKHOUSE_USER CLICKHOUSE_PASSWORD; do
+for key in GEMINI_API_KEY GRADIUM_API_KEY TAVILY_API_KEY VONAGE_API_KEY VONAGE_API_SECRET CLICKHOUSE_URL CLICKHOUSE_USER CLICKHOUSE_PASSWORD; do
   secret="${NAME}-$(tr 'A-Z_' 'a-z-' <<<"$key")"
   value="$(sed -n "s/^${key}=//p" .env | tail -1)"
   if [[ -n "$value" ]] && { [[ "${UPDATE_SECRETS:-}" == 1 ]] || ! has_secret "$secret"; }; then

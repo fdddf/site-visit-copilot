@@ -7,14 +7,15 @@ const clean = (text: string) => text.replace(/\s*\(.*?\)/g, "").replace(/[*_#•
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 /** Short enough to hear while aiming the camera: the subject, then as much of the instructions as fits. */
-export function spokenShot(slot: Pick<ImageSlot, "partTitle" | "itemTitle" | "description">): string {
+export function spokenShot(slot: Pick<ImageSlot, "partTitle" | "itemTitle" | "help">): string {
   const title = clean(slot.partTitle || slot.itemTitle);
   let help = "";
-  for (const part of clean(slot.description).match(/[^.!?]+[.!?]*/g) ?? []) {
+  // A sentence ends where a space follows. The dots in "1.8.0" belong to the number and must never get lost.
+  for (const part of clean(slot.help).split(/(?<=[.!?])\s+/)) {
     // Many checklists only repeat the title as the description.
     if (title.toLowerCase().includes(part.trim().replace(/[.!?]+$/, "").toLowerCase())) continue;
     if ((help + part).length > 180) break;
-    help += part;
+    help += ` ${part}`;
   }
   return [sentence(title), help.trim() && sentence(help.trim())].filter(Boolean).join(" ");
 }

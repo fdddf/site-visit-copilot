@@ -60,10 +60,20 @@ export type ImageSlot = {
   segmentName: string;
   itemTitle: string;
   partTitle: string;
+  /** Everything the checklist says about this photo, for the model. */
   description: string;
+  /** The same for people: without short labels that only name the photo again. */
+  help: string;
   required: boolean;
   maxAttachments: number;
 };
+
+function photoHelp(itemText: string, partText: string): string {
+  const [item, part] = [itemText, partText].map((t) => t.replace(/\s+/g, " ").trim()) as [string, string];
+  const isLabel = part.split(" ").length <= 4 && !/[.!?]$/.test(part);
+  if (!item || !part || isLabel) return item || part;
+  return `${/[.!?]$/.test(item) ? item : `${item}.`} ${part}`;
+}
 
 export function imageSlots(checklist: Checklist): ImageSlot[] {
   const slots: ImageSlot[] = [];
@@ -80,6 +90,7 @@ export function imageSlots(checklist: Checklist): ImageSlot[] {
         itemTitle: img.title,
         partTitle: part.title,
         description: [img.description, part.description].filter(Boolean).join(" ").trim(),
+        help: photoHelp(img.description ?? "", part.description ?? ""),
         required: part.required,
         maxAttachments: part.maxAttachments,
       });
