@@ -5,7 +5,7 @@
 Reads narration.json, the only place where the text is kept. Writes to out/video (not committed):
   voice/<id>.wav, voiceover-5min.wav, voiceover-2min.wav, timing.json, captions-5min.srt, captions-2min.srt
 "hold" is the silence after a segment, for transitions or for sound from the app itself.
-Segments with "cut2" are also used in the short version ("cut2hold" replaces their hold there).
+Segments with "cut2" are also used in the short version. There, "cut2hold" replaces their hold and "cut2text" their text.
 """
 import hashlib
 import json
@@ -65,12 +65,13 @@ def main() -> None:
     script = json.loads((HERE / "narration.json").read_text())
     (OUT / "voice").mkdir(parents=True, exist_ok=True)
     pipeline = KPipeline(lang_code=script["voice"][0], repo_id="hexgrad/Kokoro-82M")
-    voiced = {seg["id"]: voice(pipeline, script, seg) for seg in script["segments"]}
     timing = {}
     for name, segments in (("5min", script["segments"]), ("2min", [s for s in script["segments"] if s.get("cut2")])):
         track, rows, subtitles, at = [], [], [], 0.0
         for seg in segments:
-            audio, words = voiced[seg["id"]]
+            if name == "2min" and "cut2text" in seg:
+                seg = {**seg, "id": f"{seg['id']}_short", "text": seg["cut2text"]}
+            audio, words = voice(pipeline, script, seg)
             hold = seg.get("cut2hold", seg["hold"]) if name == "2min" else seg["hold"]
             # Whole frames, so the scenes never drift away from the sound.
             frames = round((len(audio) / SAMPLE_RATE + hold) * FPS)

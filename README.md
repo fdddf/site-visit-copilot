@@ -13,6 +13,8 @@ Plan visit → guided capture → photo check on site → "before you leave" che
            → AI comparison → planner review → ask the worker or customer → approve → webhook or export
 ```
 
+![Workflow: plan, capture, check before leaving, compare, decide and approve. If something is missing, the worker or customer adds it.](video/diagrams/workflow.svg)
+
 **The model proposes, code decides.** Gemini reads photos and conversations. Tested code decides what gets filled in,
 and nothing is filled without evidence.
 
@@ -131,6 +133,8 @@ doesn't allow IAM changes, so it uses the default service account (`SERVICE_ACCO
 | `pnpm models` | List the Gemini models your key can use |
 
 ## How it works
+
+![Architecture: the apps and other software use one server on Google Cloud. Its evidence pipeline and partner services are Gemini, Gradium, Vonage, ClickHouse and Tavily.](video/diagrams/architecture.svg)
 
 1. **Photos** (`stage1`): one photo per call, so a finding can't end up on the wrong photo. Returns category, quality,
    matching checklist slots, unmet slot requirements, observations and hazards, all from fixed vocabularies.
