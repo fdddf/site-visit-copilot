@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { loadChecklist, parseClock, stageModelsFromEnv, toConversation, toDocument, UnreadableError, type CodeResult, type PipelineResult, type SmsVerifier } from "@svc/core";
 import { createApp } from "../src/app.js";
-import { hashPassword, type Actor } from "../src/auth.js";
+import { createPairingCode, hashPassword, type Actor } from "../src/auth.js";
 import { openDb, type Db } from "../src/db.js";
 import { Speech, spokenCheck, spokenShot } from "../src/speech.js";
 import { LocalStorage } from "../src/storage.js";
@@ -74,7 +74,7 @@ beforeEach(async () => {
   });
   app = createApp({
     db, storage, visits, sms, speech, defaultChecklist: async () => checklist, evalFile: "none", webDir: dir, secureCookies: false, trustProxy: false,
-    models: stageModelsFromEnv({}), isDocument: async ({ bytes }) => bytes[4] === 7,
+    models: stageModelsFromEnv({}), liveUrl: async () => "wss://speech.example/asr?token=once", isDocument: async ({ bytes }) => bytes[4] === 7,
   });
 });
 
@@ -258,9 +258,46 @@ test("conversations need everyone's agreement, and deleting one removes everythi
   await visits.deleteAsset(tom, id, asset.id);
   assert.equal((await visits.get(tom, id)).result, null);
   await assert.rejects(storage.get(asset.storage_key));
+  // The phone still has its copy: it can't send it again, isn't asked for it, and is told to delete it.
+  await assert.rejects(recording({ id: asset.id, consentAt: now() }), domain(409));
+  await assert.rejects(storage.get(asset.storage_key));
+  assert.deepEqual(await visits.deletedAssets(id), [asset.id]);
   await drain(worker({ pipeline }));
   assert.deepEqual(sources, [["talk1"], []]);
   assert.equal((await recording({ consentAt: now() })).asset.label, "talk2"); // labels are never reused
+});
+
+test("a wrong photo can be deleted, but only by the worker who took it or by a planner", async () => {
+  const { id } = await visits.create(admin, { checklist, customerName: "C", address: "", scheduledAt: now(), assigneeId: tom.userId });
+  const add = async (n: number, actor = tom) => (await visits.addAsset(actor, id, { id: randomUUID(), kind: "photo", name: "p.jpg", bytes: JPEG(n), capturedAt: now() })).asset;
+  const [wrong, good, office] = [await add(1), await add(2), await add(3, admin)];
+  await assert.rejects(visits.deleteAsset(stranger, id, wrong.id), domain(404));
+  await assert.rejects(visits.deleteAsset(tom, id, office.id), domain(404));
+  await visits.deleteAsset(tom, id, wrong.id);
+  await drain(); // the photo's check was still waiting
+  await visits.submit(tom, id, [wrong.id, good.id]); // the phone's list may be older than the deletion
+  await assert.rejects(visits.deleteAsset(tom, id, good.id), domain(409)); // already with the office
+  await visits.deleteAsset(admin, id, office.id);
+  assert.deepEqual((await visits.assets(id)).map((a) => a.id), [good.id]);
+});
+
+test("transcripts can be read by the own company, and live text needs a connected phone", async () => {
+  const id = await reviewed();
+  const { asset } = await visits.addAsset(admin, id, { id: randomUUID(), kind: "conversation", name: "talk.m4a", bytes: M4A, capturedAt: now(), consentAt: now() });
+  const path = `/api/visits/${id}/assets/${asset.id}/transcript`;
+  const me = await signIn();
+  assert.equal((await req(path, { headers: me })).status, 404); // not written down yet
+  const conversations = [{ sourceId: "talk1", speakers: [{ speaker: "Speaker 1", role: "consultant" }], meta: {} }];
+  await drain(worker({ pipeline: async () => ({ ...result(), conversations }) as never }));
+  const { segments } = await json<{ segments: Array<{ text: string; role: string | null }> }>(req(path, { headers: me }));
+  assert.deepEqual(segments.map((s) => [s.text, s.role]), [["Hello", "consultant"], ["Hi", null]]);
+  assert.equal((await req(path, { headers: await signIn("sam") })).status, 404);
+  const part = await req(`/api/visits/${id}/assets/${asset.id}`, { headers: { ...me, range: "bytes=4-7" } });
+  assert.deepEqual([part.status, await part.text(), part.headers.get("content-range")], [206, "ftyp", `bytes 4-7/${M4A.length}`]);
+  assert.equal((await post("/api/field/live")).status, 401);
+  assert.equal((await post("/api/field/live", {}, me)).status, 401);
+  const phone = await json<{ token: string }>(post("/api/field/pair", { code: await createPairingCode(db, tom.userId), deviceName: "iPhone" }));
+  assert.deepEqual(await json(post("/api/field/live", {}, { authorization: `Bearer ${phone.token}` })), { url: "wss://speech.example/asr?token=once" });
 });
 
 test("materials are recognised by their content, and an unreadable document asks for a better copy", async () => {

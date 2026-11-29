@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowLeft, Camera, Check, ChevronDown, ChevronUp, CircleDashed, Download, Ellipsis, MessageSquareText, Paperclip, Plus, RefreshCw, Send } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Camera, AudioLines, Check, ChevronDown, ChevronUp, CircleDashed, Download, Ellipsis, MessageSquareText, Paperclip, Plus, RefreshCw, Send } from "lucide-react";
 import type { AnswerItem, AnswerValue, Checklist, Evidence, Flag, ItemResult, ItemStatus, SlotResult } from "@svc/core";
 import { api, ApiError, type Draft, type Me, type Rule, type Status, type Step, type Team, type Visit } from "./api.ts";
 import { AskDialog, CustomerLink } from "./AskDialog.tsx";
 import { Materials } from "./Materials.tsx";
+import { isRecording, Recordings } from "./Recordings.tsx";
 import { ActionForm, Labelled, LEVEL, Modal, Quote, RULES, StatusMark, VISIT_STATUS } from "./ui.tsx";
 
 type Slot = { partId: string; title: string; help: string; required: boolean };
@@ -220,7 +221,7 @@ function Risks({ visit, flags, canLookUp }: { visit: Visit; flags: Flag[]; canLo
 
 function Before({ visit, team, run }: { visit: Visit; team: Team | undefined; run: (fn: () => Promise<Visit>) => Promise<void> }) {
   const photos = visit.assets.filter((a) => a.kind === "photo");
-  const notes = visit.assets.filter((a) => a.kind === "voice");
+  const recordings = visit.assets.filter(isRecording);
   const covered = new Set(photos.flatMap((p) => p.check?.fits ?? []));
   const required = readChecklist(visit.checklist).flatMap((s) => s.entries).flatMap((e) => (e.kind === "photo" && e.slot.required ? [e.slot] : []));
   const done = required.filter((s) => covered.has(s.partId)).length;
@@ -238,12 +239,7 @@ function Before({ visit, team, run }: { visit: Visit; team: Team | undefined; ru
             </figure>
           ))}
         </div>
-        {notes.length > 0 && (
-          <div className="space-y-2 pt-2">
-            <h2 className="text-lg font-semibold">Voice notes</h2>
-            {notes.map((n) => <p key={n.id} className="max-w-prose">{n.transcript ?? "Turning speech into text…"}</p>)}
-          </div>
-        )}
+        {recordings.length > 0 && <div className="pt-4"><Recordings visitId={visit.id} assets={visit.assets} version={String(visit.analysis.current)} /></div>}
       </section>
       <aside className="space-y-6 rounded-xl border border-line bg-white p-5">
         <Labelled label="Field worker">
@@ -388,7 +384,7 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
     setSelected(next.id);
     document.getElementById(`entry-${next.id}`)?.scrollIntoView({ block: "nearest" });
   };
-  move.current = (step) => view !== "risks" && select(index + step);
+  move.current = (step) => view !== "risks" && view !== "recordings" && select(index + step);
   const open = (key: string) => {
     lastIndex.current = 0;
     setSelected("");
@@ -503,6 +499,7 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
             <select aria-label="Checklist section" className="field font-medium" value={view} onChange={(e) => open(e.target.value)}>
               <option value="attention">Needs your decision ({openCount})</option>
               <option value="risks">Risks ({data.flags.length})</option>
+              <option value="recordings">Recordings ({visit.assets.filter(isRecording).length})</option>
               {data.sections.map((s) => <option key={s.key} value={s.key}>{s.number} {s.name}</option>)}
             </select>
           </div>
@@ -513,6 +510,10 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
             <button type="button" aria-current={view === "risks"} className={navClass} onClick={() => open("risks")}>
               <AlertTriangle size={17} className={data.flags.some((f) => f.level === "high") ? "text-risk" : "text-muted"} aria-hidden />
               <span className="flex-1">Risks</span><span className="tabular-nums">{data.flags.length}</span>
+            </button>
+            <button type="button" aria-current={view === "recordings"} className={navClass} onClick={() => open("recordings")}>
+              <AudioLines size={17} className="text-muted" aria-hidden />
+              <span className="flex-1">Recordings</span><span className="tabular-nums">{visit.assets.filter(isRecording).length}</span>
             </button>
             <div className="my-2 border-t border-line" />
             {data.sections.map((s) => {
@@ -529,6 +530,8 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
 
           {view === "risks" ? (
             <section aria-label="Risks" className="p-5 lg:overflow-y-auto lg:p-8"><Risks visit={visit} flags={data.flags} canLookUp={me.features.rules} /></section>
+          ) : view === "recordings" ? (
+            <section aria-label="Recordings" className="p-5 lg:overflow-y-auto lg:p-8"><Recordings visitId={visit.id} assets={visit.assets} version={String(visit.analysis.current)} /></section>
           ) : !current ? (
             <p className="p-8">Nothing is open here. {editable && "You can approve this visit."}</p>
           ) : (

@@ -198,6 +198,10 @@ export class Visits {
       const v = await this.get(actor, visitId, sql, true); // the lock also makes label numbers unique
       const again = await existing(sql);
       if (again) return { asset: again, created: false };
+      if ((await this.deletedAssets(visitId, sql)).includes(a.id)) {
+        await this.storage.remove(key);
+        throw new DomainError(409, "This file was deleted");
+      }
       const open: Status[] = actor.role === "field" ? ["scheduled", "in_progress", "needs_field"] : EDITABLE;
       if (!open.includes(v.status)) throw new DomainError(409, "This visit no longer accepts uploads", { status: v.status });
       if (a.taskId || actor.role === "customer") {
@@ -235,23 +239,29 @@ export class Visits {
   }
 
   /**
-   * Deletes a recording or document, for example when someone withdraws their agreement. The analysis quotes it,
-   * so the whole result goes too and is made again without it.
+   * Deletes a file: a wrong photo, or a recording when someone withdraws their agreement. The analysis uses it, so the
+   * whole result goes too and is made again without it. Field workers can only delete their own files.
    */
   async deleteAsset(actor: Actor, id: string, assetId: string): Promise<void> {
     let key = "";
     await this.change(actor, id, actor.role === "field" ? ["scheduled", "in_progress", "needs_field"] : EDITABLE, async (sql, visit) => {
       const [asset] = await sql.query<AssetRow>(
-        `DELETE FROM assets WHERE id = $1 AND visit_id = $2 AND kind IN ('conversation', 'document', 'voice') AND ($3::uuid IS NULL OR created_by = $3) RETURNING *`,
+        `DELETE FROM assets WHERE id = $1 AND visit_id = $2 AND kind <> 'transcript' AND ($3::uuid IS NULL OR created_by = $3) RETURNING *`,
         [assetId, id, actor.role === "field" ? actor.userId : null],
       );
       if (!asset) throw new DomainError(404, "This file can't be deleted");
       key = asset.storage_key;
       await sql.query("UPDATE visits SET version = version + 1, result = NULL, result_version = NULL, updated_at = now() WHERE id = $1", [id]);
       if (visit.status === "submitted" || visit.status === "in_review" || visit.result) await enqueue(sql, "analyse", id);
-      return { type: "asset.deleted", data: { label: asset.label, kind: asset.kind } };
+      return { type: "asset.deleted", data: { assetId: asset.id, label: asset.label, kind: asset.kind } };
     });
     await this.storage.remove(key);
+  }
+
+  /** A phone keeps its copy for a while. It must never send a deleted file again, and it deletes its copy too. */
+  async deletedAssets(visitId: string, sql: Sql = this.db): Promise<string[]> {
+    const rows = await sql.query<{ id: string | null }>("SELECT data->>'assetId' AS id FROM events WHERE visit_id = $1 AND type = 'asset.deleted'", [visitId]);
+    return rows.flatMap((r) => r.id ?? []);
   }
 
   /** Runs the full analysis without submitting, so the worker can see what is still missing. */
@@ -271,7 +281,8 @@ export class Visits {
       const visit = await this.get(actor, id, sql, true);
       const assets = await this.assets(id, sql);
       const stored = new Set(assets.map((a) => a.id));
-      const missing = assetIds.filter((x) => !stored.has(x));
+      const deleted = new Set(await this.deletedAssets(id, sql));
+      const missing = assetIds.filter((x) => !stored.has(x) && !deleted.has(x));
       if (missing.length) throw new DomainError(409, `${missing.length} file(s) haven't been uploaded yet`, { missingAssets: missing });
       // The first request went through but its response got lost.
       if (visit.status === "submitted" || visit.status === "in_review") return;

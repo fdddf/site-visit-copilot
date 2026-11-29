@@ -9,7 +9,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { streamSSE } from "hono/streaming";
 import { z, ZodError } from "zod";
 import {
-  answerItems, clickhouseConfigured, gradiumConfigured, hasRuleLookup, imageSlots, isDocumentPhoto, labReport, lookupRules, tavilyConfigured,
+  answerItems, clickhouseConfigured, gradiumConfigured, hasRuleLookup, imageSlots, isDocumentPhoto, labReport, liveSpeechUrl, lookupRules, tavilyConfigured,
   type Checklist, type RuleSource, type SmsVerifier, type StageModels,
 } from "@svc/core";
 import {
@@ -40,7 +40,7 @@ export function createApp(deps: {
   evalFile: string; webDir: string; secureCookies: boolean; trustProxy: boolean; eventPollMs?: number;
   models: StageModels; sms?: SmsVerifier;
   /** Replaced in tests. */
-  speech?: Speech; isDocument?: typeof isDocumentPhoto;
+  speech?: Speech; isDocument?: typeof isDocumentPhoto; liveUrl?: typeof liveSpeechUrl;
 }) {
   const { db, storage, visits } = deps;
   const app = new Hono<Env>();
@@ -286,6 +286,14 @@ export function createApp(deps: {
     if (start > end) return c.body(null, 416, { "Content-Range": `bytes */${bytes.length}` });
     return c.body(bytes.slice(start, end + 1), 206, { ...headers, "Content-Range": `bytes ${start}-${end}/${bytes.length}` });
   }
+  /** What was said, with the speakers' roles once the visit has been analysed. */
+  async function transcript(c: Context<Env>) {
+    const visit = await visits.get(c.get("actor"), id(c));
+    const asset = (await visits.assets(visit.id)).find((a) => a.id === c.req.param("assetId"));
+    if (!asset?.transcript) throw new DomainError(404, "There is no text for this file yet");
+    const roles = new Map(visit.result?.conversations.find((x) => x.sourceId === asset.label)?.speakers.map((s) => [s.speaker, s.role]));
+    return c.json({ segments: asset.transcript.segments.map((s) => ({ ...s, role: roles.get(s.speaker) ?? null })) });
+  }
   const assetView = (a: AssetRow) => ({
     id: a.id, kind: a.kind, label: a.label, name: a.name, capturedAt: a.captured_at, slot: a.hint_part_id, taskId: a.task_id,
     check: a.check_result, mime: a.mime, consent: a.consent ?? undefined, fromCustomer: a.name.startsWith("Customer's") || a.name === "Photo from the customer" || undefined,
@@ -298,7 +306,7 @@ export function createApp(deps: {
   // ---- Field app
   const fieldView = async (actor: Actor, visitId: string) => {
     const visit = await visits.get(actor, visitId);
-    const [assets, tasks, jobs] = await Promise.all([visits.assets(visit.id), visits.tasks(visit.id), visits.jobs(visit.id)]);
+    const [assets, tasks, jobs, deleted] = await Promise.all([visits.assets(visit.id), visits.tasks(visit.id), visits.jobs(visit.id), visits.deletedAssets(visit.id)]);
     const analysis = jobs.find((j) => j.kind === "analyse");
     const hidden = new Set(visit.result?.stage3.slots.filter((s) => s.status === "not_applicable").map((s) => s.partId));
     const failed = visit.result && [...visit.result.stage3.items, ...visit.result.stage3.slots].some((x) => x.status === "stage_error");
@@ -311,7 +319,7 @@ export function createApp(deps: {
           assets.some((a) => a.check_result?.fits?.includes(s.partId)) || visit.result?.stage3.slots.find((x) => x.partId === s.partId)?.status === "filled",
       })),
       tasks: tasks.filter((t) => t.status === "open" && !t.request_id).map((t) => ({ id: t.id, kind: t.kind, slot: t.part_id, title: t.title, instructions: t.instructions })),
-      assets: assets.filter((a) => a.kind !== "transcript").map(assetView),
+      assets: assets.filter((a) => a.kind !== "transcript").map((a) => ({ ...assetView(a), mine: a.created_by === actor.userId })), deleted,
       check: {
         running: analysis?.status === "queued" || analysis?.status === "running",
         progress: analysis?.progress ?? "",
@@ -329,6 +337,17 @@ export function createApp(deps: {
   app.get("/api/field/visits/:id", async (c) => c.json(await fieldView(c.get("actor"), id(c))));
   app.put("/api/field/visits/:id/assets/:assetId", bodyLimit({ maxSize: 25 * MB }), (c) => upload(c, id(c)));
   app.get("/api/field/visits/:id/assets/:assetId", content);
+  app.get("/api/field/visits/:id/assets/:assetId/transcript", transcript);
+  // For the live text while recording. Each connection needs a new link.
+  app.post("/api/field/live", async (c) => {
+    if (!deps.liveUrl && !gradiumConfigured()) throw new HTTPException(503, { message: "Live text is not set up" });
+    if (!speechLimit.allow(`live:${c.get("actor").userId}`)) throw new HTTPException(429, { message: "Too many requests" });
+    const url = await (deps.liveUrl ?? liveSpeechUrl)().catch((err: unknown) => {
+      console.error("[live]", err instanceof Error ? err.message : err);
+      throw new HTTPException(502, { message: "Live text isn't available right now" });
+    });
+    return c.json({ url });
+  });
   app.delete("/api/field/visits/:id/assets/:assetId", async (c) => {
     await visits.deleteAsset(c.get("actor"), id(c), id(c, "assetId"));
     return c.json(await fieldView(c.get("actor"), id(c)));
@@ -666,6 +685,7 @@ export function createApp(deps: {
   });
   app.put("/api/visits/:id/assets/:assetId", bodyLimit({ maxSize: 25 * MB }), (c) => upload(c, id(c)));
   app.get("/api/visits/:id/assets/:assetId", content);
+  app.get("/api/visits/:id/assets/:assetId/transcript", transcript);
 
   app.get("/api/visits/:id/export", async (c) => {
     const visit = await visits.get(c.get("actor"), id(c));

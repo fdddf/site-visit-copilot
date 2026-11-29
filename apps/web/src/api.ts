@@ -19,6 +19,7 @@ export type Asset = {
   check: { verdict: string; message: string; fits?: string[] } | null;
   consent?: { confirmedAt: string; confirmedBy: string }; fromCustomer?: boolean; read?: boolean; speakers?: number;
 };
+export type Spoken = { timeSeconds: number; speaker: string; text: string; role: string | null };
 export type Task = { id: string; request_id: string | null; kind: "photo" | "question"; title: string; instructions: string; status: "open" | "done" | "cancelled"; created_at: string };
 export type Activity = { id: number; actor: string; type: string; data: Record<string, unknown>; created_at: string };
 export type Visit = {
@@ -101,6 +102,7 @@ export const api = {
       bytes, headers: { "content-type": "application/octet-stream" },
     });
   },
+  transcript: (id: string, assetId: string) => request<{ segments: Spoken[] }>("GET", visit(id, `/assets/${assetId}/transcript`)),
   team: () => request<Team>("GET", "/team"),
   addWorker: (name: string) => request<{ id: string }>("POST", "/team", { name }),
   pairingCode: (userId: string) => request<{ code: string; minutes: number }>("POST", `/team/${userId}/pairing-code`),

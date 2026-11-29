@@ -33,6 +33,17 @@ export async function transcribeWav(wav: Uint8Array<ArrayBuffer>, language = pro
   return parseAsrStream(body);
 }
 
+/**
+ * Lets a phone connect to live speech-to-text itself. The token works once and expires within seconds, so the API key
+ * stays on the server.
+ */
+export async function liveSpeechUrl(): Promise<string> {
+  const res = await fetch(`${base()}/api-keys/token`, { headers: headers("application/json"), signal: AbortSignal.timeout(10_000) });
+  const { token } = (await res.json().catch(() => ({}))) as { token?: string };
+  if (!res.ok || !token) throw new Error(`Gradium token failed (${res.status})`);
+  return `${base().replace(/^http/, "ws")}/speech/asr?token=${encodeURIComponent(token)}`;
+}
+
 /** Speak a short text. Returns WAV bytes. */
 export async function synthesizeWav(text: string, voiceId = process.env.GRADIUM_VOICE_ID || "So1JQqkLvBzUhTIP"): Promise<ArrayBuffer> {
   const res = await fetch(`${base()}/speech/tts`, {

@@ -82,6 +82,7 @@ export class CloudStorage implements Storage {
   async remove(key: string) {
     const res = await this.request(this.objectUrl(key), { method: "DELETE" });
     if (!res.ok && res.status !== 404) throw new Error(`Cloud Storage delete failed (${res.status})`);
+    await this.cache.remove(key);
   }
   /** Keys are never reused for different content, so a downloaded copy can't be out of date. */
   async localFile(key: string) {
