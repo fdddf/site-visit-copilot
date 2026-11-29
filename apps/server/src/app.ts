@@ -48,6 +48,12 @@ export function createApp(deps: {
   const pairLimit = new RateLimit(10, 10 * 60_000);
   const customerLimit = new RateLimit(60, 10 * 60_000);
   const speechLimit = new RateLimit(120, 10 * 60_000);
+  // Generous for a real visit, but stops one account or lost phone from running up model costs.
+  const uploadLimit = new RateLimit(300, 10 * 60_000);
+  const analysisLimit = new RateLimit(40, 10 * 60_000);
+  const limited = (limit: RateLimit, key: string) => {
+    if (!limit.allow(key)) throw new DomainError(429, "Too many requests. Please wait a few minutes.");
+  };
   const rules = new Map<string, RuleSource[]>();
   const verifications = new Verifications(db, deps.sms);
   const customers = new Customers(db, visits, verifications);
@@ -58,7 +64,8 @@ export function createApp(deps: {
   app.use(
     secureHeaders({
       contentSecurityPolicy: {
-        defaultSrc: ["'self'"], imgSrc: ["'self'", "blob:", "data:"], mediaSrc: ["'self'", "blob:"], styleSrc: ["'self'", "'unsafe-inline'"],
+        defaultSrc: ["'self'"], imgSrc: ["'self'", "blob:", "data:"], mediaSrc: ["'self'", "blob:"], styleSrc: ["'self'"], scriptSrc: ["'self'"], connectSrc: ["'self'"], fontSrc: ["'self'"],
+        workerSrc: ["'none'"], frameSrc: ["'none'"], formAction: ["'self'"],
         objectSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'none'"],
       },
     }),
@@ -210,6 +217,7 @@ export function createApp(deps: {
   app.post("/api/v1/visits", bodyLimit({ maxSize: 5 * MB }), async (c) => {
     const access = c.get("integration");
     requireScope(access, "visits:create");
+    limited(uploadLimit, access.tokenId);
     const input = await body(c, newVisit.extend({ externalId: text(100) }).omit({ assigneeId: true }));
     const { id: visitId, created } = await visits.create(access.actor, {
       checklist: await checklistFor(input.checklist), customerName: input.customer, address: input.address, scheduledAt: input.scheduledAt,
@@ -238,6 +246,7 @@ export function createApp(deps: {
     if (origin && origin.replace(/^https?:\/\//, "") !== c.req.header("host")) return c.json({ error: "Origin not allowed" }, 403);
     const access = await integration(db, c.req.header("authorization")).catch(() => undefined);
     if (!access) return c.json({ error: "The API token is missing, wrong or revoked" }, 401, { "WWW-Authenticate": "Bearer" });
+    limited(uploadLimit, access.tokenId);
     return mcp(c.req.raw, access);
   });
 
@@ -256,6 +265,7 @@ export function createApp(deps: {
     }
   };
   async function upload(c: Context<Env>, visitId: string) {
+    limited(uploadLimit, c.get("actor").userId);
     const q = z
       .object({
         kind: z.enum(["photo", "voice", "conversation", "document"]), name: text(120), capturedAt: z.iso.datetime({ offset: true }),
@@ -353,6 +363,7 @@ export function createApp(deps: {
     return c.json(await fieldView(c.get("actor"), id(c)));
   });
   app.post("/api/field/visits/:id/check", async (c) => {
+    limited(analysisLimit, c.get("actor").userId);
     await visits.check(c.get("actor"), id(c));
     return c.json(await fieldView(c.get("actor"), id(c)));
   });
@@ -604,7 +615,10 @@ export function createApp(deps: {
     });
 
   const taskInputs = z.array(z.object({ kind: z.enum(["photo", "question"]), targetId: z.string().max(100), instructions: z.string().trim().max(500) })).min(1).max(30);
-  action("analyse", (_, actor, visitId) => visits.check(actor, visitId));
+  action("analyse", (_, actor, visitId) => {
+    limited(analysisLimit, actor.userId);
+    return visits.check(actor, visitId);
+  });
   action("assign", async (c, actor, visitId) => visits.assign(actor, visitId, (await body(c, z.object({ assigneeId: uuid.nullable() }))).assigneeId));
   action("details", async (c, actor, visitId) => {
     const v = await body(c, z.object({ customer: text(120), address: z.string().trim().max(200), scheduledAt: z.iso.datetime({ offset: true }) }));
@@ -628,6 +642,7 @@ export function createApp(deps: {
   /** Takes a file as it is. Its content decides what it becomes, not its name. */
   app.put("/api/visits/:id/materials/:assetId", bodyLimit({ maxSize: 25 * MB }), async (c) => {
     const actor = c.get("actor");
+    limited(uploadLimit, actor.userId);
     const q = z.object({ name: text(200), consentAt: z.iso.datetime({ offset: true }).optional() }).parse(c.req.query());
     const visit = await visits.get(actor, id(c));
     const assetId = id(c, "assetId");
@@ -712,7 +727,7 @@ export function createApp(deps: {
     const evalReport: unknown = await readFile(deps.evalFile, "utf8").then(JSON.parse).catch(() => null);
     if (!clickhouseConfigured()) return c.json({ evalReport, clickhouse: null });
     try {
-      return c.json({ evalReport, clickhouse: await labReport() });
+      return c.json({ evalReport, clickhouse: await labReport((await visits.list(c.get("actor"))).map((v) => v.id)) });
     } catch (err) {
       console.error(err);
       return c.json({ evalReport, clickhouse: null, clickhouseError: "ClickHouse could not be reached" });

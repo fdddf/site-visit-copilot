@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import { promisify } from "node:util";
 import type { Db, Sql } from "./db.js";
 
@@ -6,19 +6,31 @@ export type Role = "admin" | "planner" | "field" | "customer" | "integration";
 /** Customers and integrations have no user account: userId is empty. A customer only ever acts on one request. */
 export type Actor = { userId: string; orgId: string; name: string; role: Role; deviceId?: string; requestId?: string };
 
-const scryptAsync = promisify(scrypt) as (password: string, salt: Buffer, length: number) => Promise<Buffer>;
+const scryptAsync = promisify(scrypt) as (password: string, salt: Buffer, length: number, options: ScryptOptions) => Promise<Buffer>;
+/** OWASP's recommended strength. 128 MB per check is why sign-in attempts are limited. */
+const COST = { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
+/** Hashes from before that. They still work and are replaced at the next sign-in. */
+const OLD_COST = { N: 2 ** 14, r: 8, p: 1 };
+let running: Promise<unknown> = Promise.resolve();
+/** One at a time, so many attempts at once can't use up the server's memory. */
+function derive(password: string, salt: Buffer, cost: ScryptOptions): Promise<Buffer> {
+  const next = running.then(() => scryptAsync(password, salt, 64, cost));
+  running = next.catch(() => undefined);
+  return next;
+}
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 export const newToken = () => randomBytes(32).toString("base64url");
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  return `${salt.toString("base64url")}.${(await scryptAsync(password, salt, 64)).toString("base64url")}`;
+  return `v2.${salt.toString("base64url")}.${(await derive(password, salt, COST)).toString("base64url")}`;
 }
 
 async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const [salt = "", hash = ""] = stored.split(".");
+  const isOld = !stored.startsWith("v2.");
+  const [salt = "", hash = ""] = (isOld ? stored : stored.slice(3)).split(".");
   const expected = Buffer.from(hash, "base64url");
-  const actual = await scryptAsync(password, Buffer.from(salt, "base64url"), 64);
+  const actual = await derive(password, Buffer.from(salt, "base64url"), isOld ? OLD_COST : COST);
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
@@ -36,6 +48,7 @@ export async function checkLogin(db: Db, email: string, password: string): Promi
   );
   const ok = await verifyPassword(password, user?.hash ?? (await decoy));
   if (!user || !ok) return undefined;
+  if (!user.hash.startsWith("v2.")) await db.query("UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash = $3", [user.userId, await hashPassword(password), user.hash]);
   const { hash: _, phone, ...actor } = user;
   return { actor, phone };
 }

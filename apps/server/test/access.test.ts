@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { createHmac, randomBytes, randomUUID, scryptSync } from "node:crypto";
+import { existsSync, mkdtempSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -15,7 +16,7 @@ import { LocalStorage } from "../src/storage.js";
 import { createApiToken, type Scope } from "../src/tokens.js";
 import { audioType, documentType } from "../src/validate.js";
 import { parsePhone } from "../src/verify.js";
-import { DomainError, Visits } from "../src/visits.js";
+import { cacheDirOf, DomainError, Visits } from "../src/visits.js";
 import { deliverWebhook, isPublicAddress, parseWebhookUrl } from "../src/webhooks.js";
 import { Worker } from "../src/worker.js";
 
@@ -144,6 +145,21 @@ test("two-step sign-in: turned on with a code, and the password alone no longer 
   assert.equal((await post("/api/login/code", { challenge: again.challenge, code: recoveryCodes[0] })).status, 401);
 });
 
+test("older password hashes still work and become stronger at the next sign-in", async () => {
+  const salt = randomBytes(16);
+  const old = `${salt.toString("base64url")}.${scryptSync(PASSWORD, salt, 64).toString("base64url")}`;
+  await db.query("UPDATE users SET password_hash = $2 WHERE id = $1", [admin.userId, old]);
+  const stored = async () => (await db.query<{ h: string }>("SELECT password_hash AS h FROM users WHERE id = $1", [admin.userId]))[0]!.h;
+  assert.equal((await post("/api/login", { email: "ada@example.test", password: "wrong" })).status, 401);
+  assert.equal(await stored(), old);
+  await signIn();
+  assert.match(await stored(), /^v2\./);
+  assert.equal((await req("/api/me", { headers: await signIn() })).status, 200);
+  const policy = (await req("/api/health")).headers.get("content-security-policy")!;
+  assert.match(policy, /form-action 'self'/);
+  assert.doesNotMatch(policy, /unsafe/);
+});
+
 test("codes are limited: three attempts, a pause between messages, and a maximum per hour", async () => {
   await db.query("UPDATE users SET phone = '491701234567' WHERE id = $1", [admin.userId]);
   const login = () => post("/api/login", { email: "ada@example.test", password: PASSWORD });
@@ -255,7 +271,10 @@ test("conversations need everyone's agreement, and deleting one removes everythi
   }) as never;
   await drain(worker({ pipeline }));
   await assert.rejects(visits.deleteAsset({ ...tom, userId: admin.userId }, id, asset.id), domain(404));
+  await mkdir(`${cacheDirOf(id)}/stage2`, { recursive: true });
+  await writeFile(`${cacheDirOf(id)}/stage2/x.json`, "what was said");
   await visits.deleteAsset(tom, id, asset.id);
+  assert.equal(existsSync(cacheDirOf(id)), false);
   assert.equal((await visits.get(tom, id)).result, null);
   await assert.rejects(storage.get(asset.storage_key));
   // The phone still has its copy: it can't send it again, isn't asked for it, and is told to delete it.

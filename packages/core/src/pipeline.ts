@@ -53,10 +53,13 @@ export async function runPipeline(opts: {
   models: StageModels;
   concurrency?: number;
   useCache?: boolean;
+  /** The server uses one folder per visit, so deleting a file can also delete what the model said about it. */
+  cacheDir?: string;
   onProgress?: (message: string) => void;
 }): Promise<PipelineResult> {
   const { checklist, sources, models, useCache } = opts;
   const items = answerItems(checklist);
+  const cacheDir = (stage: number) => (opts.cacheDir ? `${opts.cacheDir}/stage${stage}` : undefined);
   const [stage1, conversations] = await Promise.all([
     runStage1({
       photos: opts.photos,
@@ -64,14 +67,15 @@ export async function runPipeline(opts: {
       ...models.stage1,
       concurrency: opts.concurrency,
       useCache,
+      cacheDir: cacheDir(1),
       onResult: (_, done, total) => opts.onProgress?.(`Reading photos ${done}/${total}`),
     }),
-    Promise.all(sources.map((s) => runStage2({ sourceId: s.sourceId, file: s.name, transcript: s.transcript, items, ...models.stage2, useCache }))),
+    Promise.all(sources.map((s) => runStage2({ sourceId: s.sourceId, file: s.name, transcript: s.transcript, items, ...models.stage2, useCache, cacheDir: cacheDir(2) }))),
   ]);
   opts.onProgress?.("Cross-checking photos and conversation");
   const segments = sources.flatMap((s) => indexSegments(s.transcript, `${s.sourceId}_seg`));
   const stage3 = await runStage3({
-    checklist, photos: stage1, conversation: mergeConversations(conversations), segments, locks: opts.locks, inputsIncomplete: opts.inputsIncomplete, ...models.stage3, useCache,
+    checklist, photos: stage1, conversation: mergeConversations(conversations), segments, locks: opts.locks, inputsIncomplete: opts.inputsIncomplete, ...models.stage3, useCache, cacheDir: cacheDir(3),
   });
   return { stage1, conversations, segments, stage3 };
 }

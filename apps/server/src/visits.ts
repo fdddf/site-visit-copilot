@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { rm } from "node:fs/promises";
 import {
   answerItems, imageSlots, MAX_INLINE_BYTES, MIN_SLOT_CONFIDENCE, type AnswerValue, type Checklist, type HumanLock, type PipelineResult, type Stage1Result, type Transcript,
 } from "@svc/core";
@@ -32,6 +33,10 @@ export type TaskInput = { kind: TaskRow["kind"]; targetId: string; instructions:
 export type DraftRow = { id: string; visit_id: string; created_by: string; audience: "field" | "customer"; reason: string; tasks: TaskInput[]; status: string; created_at: string };
 export type AnswerRow = HumanLock & { item_id: string };
 export type JobKind = "analyse" | "check_photo" | "transcribe";
+
+/** Model results for one visit. They repeat what was said and shown, so they are deleted together with it. */
+export const cacheDirOf = (visitId: string) => `.cache/visits/${visitId}`;
+export const clearCache = (visitId: string) => rm(cacheDirOf(visitId), { recursive: true, force: true });
 
 export const MAX_PHOTOS = 80;
 const MAX_PER_CUSTOMER_TASK = 5;
@@ -256,6 +261,7 @@ export class Visits {
       return { type: "asset.deleted", data: { assetId: asset.id, label: asset.label, kind: asset.kind } };
     });
     await this.storage.remove(key);
+    await clearCache(id);
   }
 
   /** A phone keeps its copy for a while. It must never send a deleted file again, and it deletes its copy too. */

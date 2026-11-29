@@ -23,6 +23,8 @@ final class ConversationRecorder {
     func start(visitID: String, consentAt: Date, store: FieldStore, guide: VoiceGuide) async -> String? {
         guard !isRecording else { return nil }
         guard await AVAudioApplication.requestRecordPermission() else { return String(localized: "Allow microphone access in Settings to record.") }
+        // The sheet may have been closed while iOS asked for permission.
+        guard !Task.isCancelled, !isRecording else { return nil }
         guide.isMuted = true
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".m4a")
         do {
@@ -94,6 +96,7 @@ struct ConsentSheet: View {
     @State private var hasAgreed = false
     @State private var isStarting = false
     @State private var problem: String?
+    @State private var starting: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -116,10 +119,10 @@ struct ConsentSheet: View {
             .safeAreaInset(edge: .bottom) {
                 Button("Start recording", systemImage: "record.circle") {
                     isStarting = true
-                    Task {
+                    starting = Task {
                         problem = await conversation.start(visitID: visitID, consentAt: .now, store: store, guide: guide)
                         isStarting = false
-                        if problem == nil {
+                        if problem == nil, conversation.isRecording {
                             onStart()
                             dismiss()
                         }
@@ -131,6 +134,7 @@ struct ConsentSheet: View {
                 .background(.bar)
             }
         }
+        .onDisappear { if !conversation.isRecording { starting?.cancel() } }
     }
 }
 

@@ -88,7 +88,11 @@ export function revisionRows(visitId: string, runId: string, before: ItemResult[
     .map((i) => ({ visit_id: visitId, run_id: runId, item_id: i.itemId, status: i.status, rule: i.rule, actor: i.lockedByHuman ? "human" : "ai", confidence: i.confidence }));
 }
 
-export async function labReport() {
+/** Only the given visits (one company's), plus our own test runs, which contain no customer data. */
+export async function labReport(visitIds: string[]) {
+  // The ids come from our database, but they end up in SQL, so anything that isn't a UUID is dropped.
+  const own = visitIds.filter((id) => /^[0-9a-f-]{36}$/.test(id)).map((id) => `'${id}'`);
+  const isOwn = own.length ? `has([${own.join(",")}], visit_id)` : "0";
   const [stages, rules, evals] = await Promise.all([
     clickhouseQuery<{ stage: string; calls: number; cached: number; errors: number; p50_ms: number; p95_ms: number; input_tokens: number; output_tokens: number }>(
       // Columns need the table prefix: ClickHouse would otherwise read "cached" as the alias defined here.
@@ -96,10 +100,10 @@ export async function labReport() {
         round(ifNotFinite(quantileIf(0.5)(s.latency_ms, s.ok AND NOT s.cached), 0)) AS p50_ms,
         round(ifNotFinite(quantileIf(0.95)(s.latency_ms, s.ok AND NOT s.cached), 0)) AS p95_ms,
         sum(s.input_tokens) AS input_tokens, sum(s.output_tokens) AS output_tokens
-       FROM agent_spans AS s GROUP BY s.stage ORDER BY stage`,
+       FROM agent_spans AS s WHERE ${isOwn} OR startsWith(visit_id, 'eval:') GROUP BY s.stage ORDER BY stage`,
     ),
     clickhouseQuery<{ rule: string; actor: string; n: number }>(
-      `SELECT rule, actor, count() AS n FROM checklist_item_revisions GROUP BY rule, actor ORDER BY n DESC LIMIT 20`,
+      `SELECT rule, actor, count() AS n FROM checklist_item_revisions WHERE ${isOwn} GROUP BY rule, actor ORDER BY n DESC LIMIT 20`,
     ),
     clickhouseQuery<{ run_id: string; at: string; model: string; prompts: string; passed: number; total: number; wrong_fills: number }>(
       `SELECT run_id, toString(min(ts)) AS at, any(model) AS model, any(prompts) AS prompts,

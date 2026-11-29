@@ -6,20 +6,25 @@ import SwiftUI
 /// A second, independent tap on the microphone, in the format the live speech service expects: 24 kHz, 16-bit mono.
 /// The recording itself doesn't depend on it.
 nonisolated final class MicrophoneTap: @unchecked Sendable {
+    enum Input: Equatable, Sendable {
+        case audio(Data)
+        /// The sentence has ended here. It travels with the audio, so it can't overtake or fall behind it.
+        case pause
+    }
     /// 80 ms, as the service recommends.
     static let chunkBytes = 3840
     static let outputFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: true)
 
     private let engine = AVAudioEngine()
     private let lock = NSLock()
-    private var listeners: [UUID: AsyncStream<Data>.Continuation] = [:]
+    private var listeners: [UUID: AsyncStream<Input>.Continuation] = [:]
     private var pending = Data()
     private var observer: (any NSObjectProtocol)?
 
     /// Keeps at most the newest ten seconds if the connection is slow, so the text never falls far behind.
-    func chunks() -> AsyncStream<Data> {
+    func inputs() -> AsyncStream<Input> {
         let id = UUID()
-        let (stream, continuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(125))
+        let (stream, continuation) = AsyncStream.makeStream(of: Input.self, bufferingPolicy: .bufferingNewest(125))
         continuation.onTermination = { [weak self] _ in self?.remove(id) }
         lock.withLock { listeners[id] = continuation }
         return stream
@@ -78,18 +83,34 @@ nonisolated final class MicrophoneTap: @unchecked Sendable {
             while pending.count >= Self.chunkBytes {
                 let chunk = Data(pending.prefix(Self.chunkBytes))
                 pending.removeFirst(Self.chunkBytes)
-                for listener in listeners.values { listener.yield(chunk) }
+                for listener in listeners.values { listener.yield(.audio(chunk)) }
             }
         }
+    }
+    func markPause() {
+        lock.withLock { for listener in listeners.values { listener.yield(.pause) } }
     }
 }
 
 /// The messages of the live speech service (docs.gradium.ai).
 nonisolated enum LiveProtocol {
     struct Message: Decodable, Sendable {
+        struct Activity: Decodable, Sendable {
+            let horizon_s: Double
+            let inactivity_prob: Double
+        }
         let type: String
         let text: String?
+        let vad: [Activity]?
+
+        /// How likely it is that nobody speaks for the next two seconds. Only the original stream reports this.
+        var quietness: Double? { vad?.first { $0.horizon_s == 2 }?.inactivity_prob }
     }
+    private struct Flush: Encodable {
+        let type = "flush"
+        let flush_id: Int
+    }
+    static func flush(_ id: Int) throws -> String { try text(Flush(flush_id: id)) }
     private struct Setup: Encodable {
         struct Config: Encodable {
             let language = "any" // recognised automatically
@@ -126,17 +147,74 @@ nonisolated struct LiveText: Equatable, Sendable {
     }
     private(set) var lines: [Line] = []
     private var nextID = 0
+    private var startsNewLine = false
 
+    /// People often stop without finishing a sentence.
+    mutating func endLine() { startsNewLine = true }
     mutating func append(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if let last = lines.indices.last, let end = lines[last].text.last, !".!?".contains(end) {
+        if !startsNewLine, let last = lines.indices.last, let end = lines[last].text.last, !".!?".contains(end) {
             lines[last].text += " " + text
         } else {
+            startsNewLine = false
             lines.append(Line(id: nextID, text: text))
             nextID += 1
             if lines.count > 300 { lines.removeFirst() }
         }
+    }
+}
+
+/// The translation waits for a complete sentence and doesn't notice pauses itself. Without help, half a sentence is
+/// held back and mixed with the next one. This decides when to end a sentence, and notices when the translation is stuck.
+nonisolated struct TranslationPacer: Equatable, Sendable {
+    enum Action: Equatable, Sendable { case endSentence, reconnect }
+    static let flushAfter: TimeInterval = 10
+    static let reconnectAfter: TimeInterval = 20
+    /// Translations still arrive for a moment after someone stops. Later ones are made up ("Thank you.").
+    static let quietLimit: TimeInterval = 3
+
+    private var isSpeaking = false
+    private var quietSince: TimeInterval?
+    /// When the first word was said that hasn't been translated yet.
+    private var waitingSince: TimeInterval?
+    private var hasFlushed = false
+
+    /// True once at the end of every stretch of speech.
+    mutating func heard(quietness: Double, at time: TimeInterval) -> Bool {
+        if quietness < 0.5 {
+            isSpeaking = true
+            quietSince = nil
+        } else if isSpeaking, quietness > 0.8 {
+            isSpeaking = false
+            quietSince = time
+            return true
+        }
+        return false
+    }
+    mutating func wordArrived(at time: TimeInterval) -> Action? {
+        let start = waitingSince ?? time
+        waitingSince = start
+        if time - start >= Self.reconnectAfter {
+            restart()
+            return .reconnect
+        }
+        if time - start >= Self.flushAfter, !hasFlushed {
+            hasFlushed = true
+            return .endSentence
+        }
+        return nil
+    }
+    /// False if nobody has spoken for a while, so this can't be a translation of anything.
+    mutating func translationArrived(at time: TimeInterval) -> Bool {
+        if let quietSince, time - quietSince > Self.quietLimit { return false }
+        restart()
+        return true
+    }
+    /// Also when a new connection starts.
+    mutating func restart() {
+        waitingSince = nil
+        hasFlushed = false
     }
 }
 
@@ -150,8 +228,8 @@ final class LiveTranscriber {
     private static let setting = "translationLanguage"
 
     private(set) var status = Status.off
-    private(set) var original = LiveText()
-    private(set) var translation = LiveText()
+    fileprivate(set) var original = LiveText()
+    fileprivate(set) var translation = LiveText()
     /// Nil: no translation.
     var target: String? = UserDefaults.standard.string(forKey: setting) ?? "en" {
         didSet {
@@ -163,6 +241,8 @@ final class LiveTranscriber {
     }
     @ObservationIgnored private var tap: MicrophoneTap?
     @ObservationIgnored private var store: FieldStore?
+    @ObservationIgnored fileprivate var pacer = TranslationPacer()
+    @ObservationIgnored fileprivate var lineEnd: TimeInterval?
     @ObservationIgnored private var originalTask: Task<Void, Never>?
     @ObservationIgnored private var translationTask: Task<Void, Never>?
 
@@ -189,6 +269,8 @@ final class LiveTranscriber {
     func listen(to tap: MicrophoneTap, store: FieldStore) {
         self.tap = tap
         self.store = store
+        pacer = TranslationPacer()
+        lineEnd = nil
         status = .connecting
         originalTask = Task { await run(tap, store: store, language: nil) }
         startTranslation()
@@ -204,11 +286,20 @@ final class LiveTranscriber {
         store = nil
         status = .off
     }
-    private func startTranslation() {
-        translationTask?.cancel()
+    fileprivate func startTranslation() {
+        let previous = translationTask
+        previous?.cancel()
         translationTask = nil
+        pacer.restart()
         guard let target, let tap, let store else { return }
-        translationTask = Task { await run(tap, store: store, language: target) }
+        translationTask = Task {
+            if let previous {
+                // The service allows few connections at once, so the old one has to be gone first.
+                await previous.value
+                try? await Task.sleep(for: .seconds(1))
+            }
+            await run(tap, store: store, language: target)
+        }
     }
 
     /// Keeps one connection open and replaces it when it drops. Every connection needs a new link.
@@ -236,10 +327,19 @@ final class LiveTranscriber {
                 try await socket.send(.string(LiveProtocol.setup(translatingTo: language)))
                 guard try LiveProtocol.decode(await socket.receive()).type == "ready" else { throw URLError(.badServerResponse) }
                 if language == nil, !Task.isCancelled { status = .live }
-                let chunks = tap.chunks()
+                let inputs = tap.inputs()
                 let sender = Task {
                     do {
-                        for await chunk in chunks { try await socket.send(.string(LiveProtocol.audio(chunk))) }
+                        var pauses = 0
+                        for await input in inputs {
+                            switch input {
+                            case .audio(let chunk): try await socket.send(.string(LiveProtocol.audio(chunk)))
+                            case .pause:
+                                guard language != nil else { continue } // the original shows every word anyway
+                                pauses += 1
+                                try await socket.send(.string(LiveProtocol.flush(pauses)))
+                            }
+                        }
                     } catch {}
                     socket.cancel(with: .goingAway, reason: nil) // also ends receive() below
                 }
@@ -248,17 +348,46 @@ final class LiveTranscriber {
                     let message = try LiveProtocol.decode(await socket.receive())
                     guard !Task.isCancelled else { break }
                     if message.type == "error" || message.type == "end_of_stream" { break }
-                    guard message.type == "text", let text = message.text else { continue }
-                    if language == nil { original.append(text) } else { translation.append(text) }
+                    if language == nil { receiveOriginal(message, tap: tap) } else { receiveTranslation(message) }
                 }
             } catch {
                 // Never log the URL: it contains the one-time token.
-                if !Task.isCancelled { Logger(subsystem: "com.mzjpg.sitevisit", category: "live").notice("The live connection ended") }
+                let error = error as NSError
+                let code = "\(error.domain) \(error.code), close code \(socket.closeCode.rawValue)"
+                if !Task.isCancelled { Logger(subsystem: "com.mzjpg.sitevisit", category: "live").notice("The live connection ended: \(code, privacy: .public)") }
             }
             socket.cancel(with: .goingAway, reason: nil)
         } onCancel: {
             socket.cancel(with: .goingAway, reason: nil)
         }
+    }
+}
+
+extension LiveTranscriber {
+    fileprivate var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    fileprivate func receiveOriginal(_ message: LiveProtocol.Message, tap: MicrophoneTap) {
+        if let quietness = message.quietness, pacer.heard(quietness: quietness, at: now) {
+            tap.markPause()
+            // The last words arrive about a second after they were said, and still belong to this line.
+            lineEnd = now + 1.2
+        }
+        if let end = lineEnd, now >= end {
+            original.endLine()
+            lineEnd = nil
+        }
+        guard message.type == "text", let text = message.text else { return }
+        original.append(text)
+        guard target != nil else { return }
+        switch pacer.wordArrived(at: now) {
+        case .endSentence: tap.markPause()
+        case .reconnect: startTranslation()
+        case nil: break
+        }
+    }
+    fileprivate func receiveTranslation(_ message: LiveProtocol.Message) {
+        guard message.type == "text", let text = message.text, pacer.translationArrived(at: now) else { return }
+        translation.append(text)
     }
 }
 

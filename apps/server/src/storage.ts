@@ -30,10 +30,10 @@ export class LocalStorage implements Storage {
   }
   async put(key: string, bytes: Uint8Array<ArrayBuffer>) {
     const path = this.path(key);
-    await mkdir(dirname(path), { recursive: true });
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     // Write, then rename: a crash can't leave half a photo behind under the final name.
     const tmp = `${path}.${randomUUID()}.tmp`;
-    await writeFile(tmp, bytes);
+    await writeFile(tmp, bytes, { mode: 0o600 });
     await rename(tmp, path);
   }
   async get(key: string) {

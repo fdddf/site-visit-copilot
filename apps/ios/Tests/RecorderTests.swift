@@ -62,7 +62,7 @@ struct RecorderTests {
         try await Task.sleep(for: .seconds(1))
         try #require(recorder.phase == .recording)
         let tap = MicrophoneTap()
-        let chunks = tap.chunks()
+        let chunks = tap.inputs()
         try tap.start()
         let counting = Task {
             var count = 0

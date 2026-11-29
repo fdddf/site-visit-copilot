@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasRuleLookup, parseAsrStream, revisionRows, transcribeWav, type ItemResult } from "../src/index.js";
+import { firstOf, hasRuleLookup, labReport, parseAsrStream, revisionRows, transcribeWav, type ItemResult } from "../src/index.js";
 
 test("Gradium NDJSON is parsed, and a mid-stream error is not a half transcript", () => {
   const ok = '{"type":"text","text":"Old cabinet.","start_s":0.5}\n{"type":"end_text","stop_s":2}\n{"type":"text","text":" ","start_s":3}\n';
@@ -30,4 +30,30 @@ test("ClickHouse revisions contain only changed items and never the answer itsel
 test("rule lookup only accepts known flag types", () => {
   assert.equal(hasRuleLookup("asbestos_suspected"), true);
   assert.equal(hasRuleLookup("toString"), false);
+});
+
+test("a hanging request doesn't delay the live text", async () => {
+  let started = 0;
+  const result = await firstOf(3, 10, () => (++started === 1 ? new Promise<string>(() => {}) : Promise.resolve(`try ${started}`)));
+  assert.equal(result, "try 2");
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(started, 2); // no more requests after the first answer
+  await assert.rejects(firstOf(2, 1, () => Promise.reject(new Error("down"))), /down/);
+});
+
+test("the quality page only counts the company's own visits", async (t) => {
+  Object.assign(process.env, { CLICKHOUSE_URL: "https://clickhouse.example", CLICKHOUSE_USER: "u", CLICKHOUSE_PASSWORD: "p" });
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_: unknown, init?: RequestInit) => {
+    sent.push(String(init?.body));
+    return new Response('{"data":[]}');
+  });
+  const id = "0b8f0c9e-1111-4222-8333-444455556666";
+  await labReport([id, "x') OR 1=1 --"]);
+  const queries = sent.filter((q) => /^\s*SELECT/.test(q) && !q.includes("eval_results"));
+  assert.equal(queries.length, 2);
+  for (const q of queries) assert.ok(q.includes(`has(['${id}'], visit_id)`) && !q.includes("OR 1=1"), q);
+  sent.length = 0;
+  await labReport([]);
+  assert.ok(sent.some((q) => q.includes("checklist_item_revisions WHERE 0 ")));
 });

@@ -121,7 +121,9 @@ nonisolated struct API: Sendable {
     /// A link for one live connection. It expires within seconds.
     func liveURL() async throws -> URL {
         struct Reply: Decodable { let url: URL }
-        let url = try Self.decoder.decode(Reply.self, from: try await Self.send(request("live", method: "POST"))).url
+        var request = try request("live", method: "POST")
+        request.timeoutInterval = 8
+        let url = try Self.decoder.decode(Reply.self, from: try await Self.send(request)).url
         // Speech only travels encrypted.
         guard url.scheme == "wss" else { throw URLError(.appTransportSecurityRequiresSecureConnection) }
         return url

@@ -33,7 +33,7 @@ export class JsonCache {
   }
   async set(key: string, value: unknown) {
     const p = this.path(key);
-    await mkdir(dirname(p), { recursive: true });
-    await writeFile(p, JSON.stringify(value, null, 2));
+    await mkdir(dirname(p), { recursive: true, mode: 0o700 });
+    await writeFile(p, JSON.stringify(value, null, 2), { mode: 0o600 });
   }
 }

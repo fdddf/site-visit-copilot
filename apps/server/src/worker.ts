@@ -7,7 +7,7 @@ import {
 import { json, type Db } from "./db.js";
 import type { Storage } from "./storage.js";
 import { deliverWebhook, type Send } from "./webhooks.js";
-import { emit, enqueue, photoCheck, type AnswerRow, type AssetRow, type JobKind, type VisitRow } from "./visits.js";
+import { cacheDirOf, clearCache, emit, enqueue, photoCheck, type AnswerRow, type AssetRow, type JobKind, type VisitRow } from "./visits.js";
 
 type Job = { id: number; kind: JobKind; visit_id: string; asset_id: string | null; attempts: number; lease_token: string };
 const MAX_ATTEMPTS = 4;
@@ -145,9 +145,11 @@ export class Worker {
     const [photo] = await (this.opts.stage1 ?? runStage1)({
       photos: [{ photoId: asset.label, path: await this.storage.localFile(asset.storage_key) }],
       slots: imageSlots(visit!.checklist),
+      cacheDir: `${cacheDirOf(job.visit_id)}/stage1`,
       ...this.opts.models.stage1,
     });
-    await this.db.query("UPDATE assets SET check_result = $2 WHERE id = $1", [asset.id, json(photoCheck(photo!, asset.hint_part_id))]);
+    const saved = await this.db.query("UPDATE assets SET check_result = $2 WHERE id = $1 RETURNING id", [asset.id, json(photoCheck(photo!, asset.hint_part_id))]);
+    if (!saved.length) await clearCache(job.visit_id); // the photo was deleted during the check
   }
 
   private async transcribe(job: Job) {
@@ -204,6 +206,7 @@ export class Worker {
       inputsIncomplete: conversations.some((a) => !a.transcript),
       locks: new Map(answers.map((a) => [a.item_id, { value: a.value, seen: a.seen }])),
       models: this.opts.models,
+      cacheDir: cacheDirOf(visit.id),
       concurrency: this.opts.photoConcurrency,
       onProgress: (progress) => {
         if (Date.now() - lastProgress < 700) return;
@@ -214,6 +217,10 @@ export class Worker {
           .catch((err: unknown) => console.error("[worker] progress:", err));
       },
     });
+
+    // A file was deleted during the analysis, so its results must not stay in the cache.
+    const left = await this.db.query<{ id: string }>("SELECT id FROM assets WHERE visit_id = $1", [visit.id]);
+    if (assets.some((a) => !left.some((x) => x.id === a.id))) await clearCache(visit.id);
 
     const saved = await this.db.tx(async (sql) => {
       const [now] = await sql.query<{ version: number; status: string; owns: boolean }>(

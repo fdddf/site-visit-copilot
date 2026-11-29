@@ -12,12 +12,16 @@ final class Recorder {
     var error: String?
     let live = LiveTranscriber()
     @ObservationIgnored private var recorder: AVAudioRecorder?
+    /// Set when the worker leaves. Permission may be granted only after that, and then nothing may be recorded.
+    @ObservationIgnored private var isClosed = false
     @ObservationIgnored private let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
 
     /// Without a store there is no live text.
     func start(store: FieldStore? = nil) async {
         error = nil
-        guard await AVAudioApplication.requestRecordPermission() else { return phase = .denied }
+        let isAllowed = await AVAudioApplication.requestRecordPermission()
+        guard !isClosed, phase != .recording else { return }
+        guard isAllowed else { return phase = .denied }
         do {
             let session = AVAudioSession.sharedInstance()
             // .spokenAudio is for playback only: combined with .record, iOS refuses it with error -50.
@@ -53,6 +57,10 @@ final class Recorder {
         recorder = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         phase = .recorded
+    }
+    func close() {
+        isClosed = true
+        discard()
     }
     func data() throws -> Data { try Data(contentsOf: url) }
     func discard() {
@@ -98,7 +106,7 @@ struct RecorderView: View {
         }
         .presentationDetents([.large])
         .interactiveDismissDisabled(recorder.phase == .recording || recorder.phase == .recorded)
-        .onDisappear { recorder.discard() }
+        .onDisappear { recorder.close() }
         .sensoryFeedback(.start, trigger: recorder.phase == .recording) { _, isRecording in isRecording }
     }
 

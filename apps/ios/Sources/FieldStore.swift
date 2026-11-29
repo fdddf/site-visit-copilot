@@ -165,6 +165,7 @@ final class FieldStore {
             Task { await uploader.cancel(id: capture.id) }
         }
         captures.removeAll { deleted.contains($0.id) }
+        for id in deleted { ThumbnailCache.shared.removeObject(forKey: id as NSString) }
     }
 
     // MARK: Capturing

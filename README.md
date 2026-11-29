@@ -54,6 +54,10 @@ Portuguese. It connects directly to Gradium with two streams: speech-to-text wit
 reaches the phone. In a test with a German recording, the first words appeared after about 1.6 seconds. Translations
 arrive sentence by sentence, so they take longer.
 
+The translation model waits for complete sentences, and people often stop halfway. Without help, half a sentence was held
+back and mixed with the next one. The app now listens for pauses in the first stream and ends the sentence in the second
+one. If words keep coming but no translation arrives, it ends the sentence after 10 seconds and reconnects after 20.
+
 The live text is a preview. It isn't saved or used as evidence, and recording continues without it. The final text is
 made from the recording: by Gemini for conversations, because it tells speakers apart, and by Gradium for voice notes.
 
@@ -194,8 +198,9 @@ will be harder. We haven't measured it on real recordings.
 - If iOS closes the app during a conversation recording, that recording is lost. Recordings are limited to 45 minutes.
 - The live translation has only been tested with clean, generated speech. We translated with a target language set on the
   speech-to-text connection. Gradium's guides describe translation only for speech-to-speech, so this may change.
-- Deleting a recording removes the file, its text and the current results. Copies in the server's model cache stay until
-  the cache is cleared or a new container starts, and database backups keep them until they expire.
+- Our Gradium plan allows three live connections at once, and one recording uses two.
+- Deleting a file also removes its text, the current results and the cached model results of that visit. Database
+  backups keep their copy until they expire.
 - Model confidence does not separate right from wrong answers, including the wrong fill. The rules and verifier do that work.
 - Free-text answers need evidence but are not checked by the verifier, and don't raise an alert after being locked.
 - "Photo quality check" items are not yet calculated from the photo results and can be unreliable.
@@ -213,7 +218,7 @@ will be harder. We haven't measured it on real recordings.
 
 ## Privacy and security
 
-- Planners sign in with a password (scrypt), optionally followed by a Vonage code, and an HttpOnly, SameSite=Strict session cookie. Changes also need a custom
+- Planners sign in with a password (scrypt, N=2^17), optionally followed by a Vonage code, and an HttpOnly, SameSite=Strict session cookie. Changes also need a custom
   header (CSRF protection). Login and pairing attempts are limited.
 - Two-step sign-in is turned on and off with the password and a code. Six one-time recovery codes help if no message
   arrives. If Vonage is down, sign-in stays locked except for recovery codes. Codes allow three attempts, and the number
@@ -230,7 +235,7 @@ will be harder. We haven't measured it on real recordings.
 - Phones connect with a code that works once, for 10 minutes. The server stores only hashes of codes and tokens. A lost
   phone can be disconnected. The token stays in that phone's Keychain, and the app only accepts HTTPS (except
   `localhost` in the simulator).
-- Every request is limited to the user's company. Field workers only see visits assigned to them.
+- Every request is limited to the user's company, including the ClickHouse statistics under "Quality". Field workers only see visits assigned to them.
 - Files on the phone are encrypted until its first unlock after a restart and are excluded from backups. A phone that
   still has unsent files can't be connected to another server.
 - The apps re-encode photos before upload, which removes EXIF data such as the GPS position. Uploads are checked by
@@ -241,7 +246,8 @@ will be harder. We haven't measured it on real recordings.
   receives only fixed, generic search terms.
 - Spoken texts use photo instructions, photo feedback and open points, not detected risks or costs, because the customer may be listening. They are off while a
   conversation is recorded, so they can't end up in it.
-- API keys stay on the server (Secret Manager in the cloud). A strict Content Security Policy is set.
+- API keys stay on the server (Secret Manager in the cloud). A strict Content Security Policy is set, without inline scripts or
+  styles. Uploads, analyses and API calls are limited per user or token.
 
 ## Partner technology
 
