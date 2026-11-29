@@ -255,7 +255,7 @@ will be harder. We haven't measured it on real recordings.
 | --- | --- | --- |
 | **Google DeepMind** | Gemini 4 Hydrogen for all three stages, for recordings with several speakers and for documents; Gemini image model for two test photos | Live |
 | **Gradium** | Spoken instructions for every photo, spoken feedback and the check before leaving (text-to-speech); live text and translation while recording (streaming); voice notes become evidence (speech-to-text) | Live |
-| **Vonage** | Verify v2: two-step sign-in for planners, and text-message codes for customers | Built; tested with a simulated service, not yet with a real text message |
+| **Vonage** | Verify v2: two-step sign-in for planners, and text-message codes for customers | Live: two-step sign-in was turned on with a real text message. The customer page uses the same service, but so far it has only been tested with a simulated one |
 | **ClickHouse** | Traces, answer revisions and evaluation history, shown under "Quality" | Live |
 | **Tavily** | Looks up public rules for flags such as asbestos or old meter cabinets | Live |
 
