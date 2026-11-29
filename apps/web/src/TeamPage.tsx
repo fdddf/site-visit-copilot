@@ -11,7 +11,9 @@ function ConnectPhone({ userId, name, onClose }: { userId: string; name: string;
     setPairing(undefined);
     api.pairingCode(userId)
       .then(async ({ code, minutes }) => {
-        const link = `sitevisit://pair?${new URLSearchParams({ server: location.origin, code })}`;
+        // The custom scheme can be claimed by other apps, so the link only carries the first two groups.
+        // The last group is shown on screen and typed into the app, and the server needs the whole code.
+        const link = `sitevisit://pair?${new URLSearchParams({ server: location.origin, code: code.slice(0, code.lastIndexOf("-")) })}`;
         setPairing({ code, minutes, qr: await QRCode.toDataURL(link, { width: 560, margin: 1, errorCorrectionLevel: "M" }) });
       })
       .catch((e: Error) => setError(e.message));
@@ -23,6 +25,7 @@ function ConnectPhone({ userId, name, onClose }: { userId: string; name: string;
         <div className="space-y-4 text-center">
           <img src={pairing.qr} alt="QR code to connect the phone" className="mx-auto size-64" />
           <p>Scan this with the iPhone camera. The Site Visit app must be installed.</p>
+          <p>Then type the last four characters in the app: <strong className="font-mono text-base text-ink">{pairing.code.slice(pairing.code.lastIndexOf("-") + 1)}</strong></p>
           <p className="text-sm text-muted">Or enter <strong className="font-mono text-base text-ink">{pairing.code}</strong> and the address <strong className="text-ink">{location.origin}</strong></p>
           <p className="text-sm text-muted">Works once, for {pairing.minutes} minutes.</p>
           <button type="button" className="btn" onClick={load}>New code</button>

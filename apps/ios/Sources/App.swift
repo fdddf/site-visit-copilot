@@ -52,7 +52,7 @@ struct RootView: View {
             link = PairingLink(url)
             hasBadLink = link == nil
         }
-        .sheet(item: $link) { PairingView(server: $0.server.absoluteString, code: $0.code) }
+        .sheet(item: $link) { PairingView(server: $0.server.absoluteString, code: $0.entryCode) }
         .alert("This code can't be used", isPresented: $hasBadLink) {} message: {
             Text("Ask your office to show a new QR code.")
         }

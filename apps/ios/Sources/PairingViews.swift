@@ -59,6 +59,8 @@ struct PairingView: View {
                         Text("Photos and recordings from your visits will be sent to \(host). Only continue if this is your company.")
                     } else if !server.isEmpty {
                         Text("Enter a secure address (https) and the code.")
+                    } else {
+                        Text("After scanning, type the last four characters of the code shown in the office app.")
                     }
                 }
                 if let error { Text(error).foregroundStyle(.red) }
@@ -72,7 +74,7 @@ struct PairingView: View {
             .safeAreaInset(edge: .bottom) {
                 Button(isConnecting ? "Connecting…" : "Connect") { Task { await connect() } }
                     .buttonStyle(.primary)
-                    .disabled(link == nil || isConnecting)
+                    .disabled(link == nil || PairingLink.normalized(code).count != PairingLink.completeCodeLength || isConnecting)
                     .padding()
             }
         }

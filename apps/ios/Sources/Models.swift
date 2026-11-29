@@ -185,6 +185,19 @@ nonisolated struct PairingLink: Identifiable, Equatable, Sendable {
     let code: String
     var id: String { server.absoluteString + code }
 
+    /// Letters and digits in a complete code, as issued by the server.
+    static let completeCodeLength = 12
+
+    /// The QR code deliberately omits the last group, because other apps can claim the `sitevisit` scheme and read
+    /// the link. The person types that group in from the office screen, so a complete code never travels in the link.
+    var entryCode: String {
+        Self.normalized(code).count < Self.completeCodeLength && !code.hasSuffix("-") ? code + "-" : code
+    }
+
+    static func normalized(_ code: String) -> String {
+        code.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+
     init?(_ url: URL) {
         guard url.scheme == "sitevisit", url.host() == "pair",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
