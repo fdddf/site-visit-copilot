@@ -1,6 +1,6 @@
 import type { AnswerItem, ImageSlot } from "../reonic/checklist.js";
 import type { Stage1Result } from "../stage1/schema.js";
-import type { Claim } from "../stage2/schema.js";
+import { CUSTOMER_ROLES, type Claim } from "../stage2/schema.js";
 import type { AnswerValue, Candidate, Evidence, Flag, HumanLock, ItemResult, ModelItem, SlotResult } from "./schema.js";
 
 /** Model confidences are poorly calibrated: these are starting points, to be checked against the evals. */
@@ -10,7 +10,7 @@ export const MIN_SLOT_CONFIDENCE = 0.6;
 export const MIN_FLAG_CONFIDENCE = 0.5;
 
 /** Backstop in case the model doesn't recognise a question as the customer's choice. */
-const CHOICE_TOPICS: readonly string[] = ["products_wanted", "desired_system_size", "timeline", "financing_budget", "smart_energy_management"];
+const CHOICE_TOPICS: readonly string[] = ["products_wanted", "desired_system_size", "timeline", "financing_budget"];
 
 /** Checked on site or in writing: outweighs what somebody remembers or estimates. */
 const isStrongSpeech = (c: Claim) => (c.kind === "observation" && c.speakerRole === "consultant") || c.speakerRole === "document";
@@ -88,7 +88,11 @@ export function decideItem(item: AnswerItem, m: ModelItem | undefined, idx: Evid
 
   // What the customer wants needs the customer's own words. One unconfirmed part is enough to stop a mixed answer.
   if (customerChoice && s) {
-    const positions = cited.filter((c) => c.customerPosition !== "none");
+    // A customer may change their mind, so their confirmed correction replaces what they said before, but not a proposal by someone else.
+    const replaced = (c: Claim) =>
+      !c.customerConfirmed && CUSTOMER_ROLES.includes(c.speakerRole ?? "") &&
+      cited.some((x) => x.customerConfirmed && x.kind === "correction" && x.sourceId === c.sourceId && (x.timeSeconds ?? 0) > (c.timeSeconds ?? 0));
+    const positions = cited.filter((c) => c.customerPosition !== "none" && !replaced(c));
     const confirmed = positions.length > 0 && positions.every((c) => c.customerConfirmed);
     if (!confirmed) {
       const declined = positions.some((c) => c.customerPosition === "declined");

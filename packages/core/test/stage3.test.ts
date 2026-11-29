@@ -29,6 +29,9 @@ const idx: EvidenceIndex = {
     ["measured", claim("measured", { kind: "observation", speakerRole: "consultant" })],
     ["wanted", claim("wanted", { topic: "products_wanted", customerPosition: "confirmed", customerConfirmed: true })],
     ["pitched", claim("pitched", { topic: "products_wanted", speakerRole: "consultant", customerPosition: "open" })],
+    ["sooner", claim("sooner", { topic: "timeline", customerPosition: "open", sourceId: "t1", timeSeconds: 10 })],
+    ["later", claim("later", { topic: "timeline", kind: "correction", customerPosition: "confirmed", customerConfirmed: true, sourceId: "t1", timeSeconds: 90 })],
+    ["proposedBefore", claim("proposedBefore", { topic: "timeline", speakerRole: "consultant", customerPosition: "open", sourceId: "t1", timeSeconds: 10 })],
     ["refused", claim("refused", { topic: "products_wanted", customerPosition: "declined" })],
     ["ungrounded", claim("ungrounded", { grounded: false })],
   ]),
@@ -156,6 +159,8 @@ test("a consultant's proposal never becomes the customer's wish", () => {
   assert.deepEqual(choice(["wanted"]), ["filled", ["a"], "conversation_only"]);
   assert.deepEqual(choice(["pitched"]), ["needs_human", null, "customer_not_confirmed"]);
   assert.deepEqual(choice(["refused"]), ["needs_human", null, "customer_declined"]);
+  assert.equal(choice(["sooner", "later"])[0], "filled"); // the customer changed their mind
+  assert.equal(choice(["proposedBefore", "later"])[2], "customer_not_confirmed");
   // One unconfirmed part stops a mixed answer, and so does having no position at all.
   assert.deepEqual(choice(["wanted", "pitched"]), ["needs_human", null, "customer_not_confirmed"]);
   assert.deepEqual(choice(["said"]), ["needs_human", null, "customer_not_confirmed"]);

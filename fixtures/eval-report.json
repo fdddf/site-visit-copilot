@@ -40,10 +40,8 @@
    "visit": "v1",
    "kind": "item",
    "name": "Ownership",
-   "pass": false,
-   "wrongFill": false,
-   "got": "marked as missing",
-   "expected": "filled in or left for the planner: Owner and primary residence"
+   "pass": true,
+   "wrongFill": false
   },
   {
    "visit": "v1",
@@ -154,8 +152,10 @@
    "visit": "v1",
    "kind": "item",
    "name": "Apply for a meter?",
-   "pass": true,
-   "wrongFill": false
+   "pass": false,
+   "wrongFill": false,
+   "got": "left for the planner",
+   "expected": "filled in: No"
   },
   {
    "visit": "v1",
@@ -399,10 +399,8 @@
    "visit": "v2",
    "kind": "item",
    "name": "Apply for a meter?",
-   "pass": false,
-   "wrongFill": false,
-   "got": "left for the planner",
-   "expected": "filled in: No"
+   "pass": true,
+   "wrongFill": false
   },
   {
    "visit": "v2",
