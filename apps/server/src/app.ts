@@ -76,7 +76,8 @@ export function createApp(deps: {
   /** Behind Cloud Run, the last X-Forwarded-For entry is set by Google; earlier ones can be forged by the client. */
   const clientIp = (c: Context) => (deps.trustProxy && c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim()) || "local";
 
-  app.get("/healthz", async (c) => {
+  // Not /healthz: Google's front end answers that path itself on Cloud Run.
+  app.get("/api/health", async (c) => {
     await db.query("SELECT 1");
     return c.text("ok");
   });
@@ -347,6 +348,10 @@ export function createApp(deps: {
 
   action("analyse", (_, actor, visitId) => visits.check(actor, visitId));
   action("assign", async (c, actor, visitId) => visits.assign(actor, visitId, (await body(c, z.object({ assigneeId: uuid.nullable() }))).assigneeId));
+  action("details", async (c, actor, visitId) => {
+    const v = await body(c, z.object({ customer: text(120), address: z.string().trim().max(200), scheduledAt: z.iso.datetime({ offset: true }) }));
+    await visits.updateDetails(actor, visitId, { customerName: v.customer, address: v.address, scheduledAt: v.scheduledAt });
+  });
   action("approve", async (c, actor, visitId) => visits.approve(actor, visitId, (await body(c, z.object({ acceptOpen: z.boolean() }))).acceptOpen));
   action("reopen", (_, actor, visitId) => visits.reopen(actor, visitId));
   action("send-back", async (c, actor, visitId) => {

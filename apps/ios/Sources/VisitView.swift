@@ -6,7 +6,102 @@ struct CaptureTarget: Identifiable, Hashable {
     let taskID: String?
     let title: String
     let help: String
+    var isRetake = false
     var id: String { (shotID ?? "free") + (taskID ?? "") }
+
+    /// The next photo to take: retakes first, then required photos in checklist order.
+    static func next(in visit: Visit, captures: [Capture], skipping skipped: Set<String> = []) -> CaptureTarget? {
+        let open = visit.shots.filter { $0.required && !skipped.contains($0.id) }.compactMap { shot -> (Shot, Bool)? in
+            switch ShotState.of(shot, assets: visit.assets, captures: captures) {
+            case .missing: (shot, false)
+            case .retake: (shot, true)
+            default: nil
+            }
+        }
+        guard let (shot, isRetake) = open.first(where: { $0.1 }) ?? open.first else { return nil }
+        return CaptureTarget(shotID: shot.id, taskID: nil, title: shot.title, help: shot.help, isRetake: isRetake)
+    }
+}
+
+/// The one thing to do next, so the worker doesn't have to scan the whole list.
+struct NextShotCard: View {
+    let title: String
+    let help: String
+    let isRetake: Bool
+    let capture: () -> Void
+
+    var body: some View {
+        Button(action: capture) {
+            HStack(spacing: 14) {
+                Image(systemName: isRetake ? "arrow.counterclockwise" : "camera.fill")
+                    .font(.title2)
+                    .foregroundStyle(.white)
+                    .frame(width: 56, height: 56)
+                    .background(isRetake ? Color.attention : Color.brand, in: .rect(cornerRadius: 14))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(isRetake ? "Retake" : "Next photo").font(.subheadline.weight(.semibold)).foregroundStyle(isRetake ? Color.attention : Color.brand)
+                    Text(title).font(.headline).foregroundStyle(Color.primary)
+                    if !help.isEmpty { Text(help).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(2) }
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 6)
+        }
+        .accessibilityHint("Opens the camera")
+    }
+}
+
+/// A photo slot that already has something: the worker sees it large, and why it does or doesn't count.
+struct ShotSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(FieldStore.self) private var store
+    let visitID: String
+    let shot: Shot
+    let canCapture: Bool
+    let capture: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            if let visit = store.visit(visitID) {
+                let captures = store.captures(for: visitID)
+                let state = ShotState.of(shot, assets: visit.assets, captures: captures)
+                let remote = visit.assets.filter { $0.slot == shot.id }
+                let known = Set(remote.map(\.id))
+                let photos = (remote.map { ($0.id, $0.capturedAt, $0.check?.message ?? "") }
+                    + captures.filter { $0.shotID == shot.id && !known.contains($0.id) }.map { ($0.id, $0.capturedAt, "") })
+                    .sorted { $0.1 > $1.1 }
+                List {
+                    Section {
+                        ShotStatus(state: state, isRequired: shot.required)
+                        if !shot.help.isEmpty { Text(shot.help).foregroundStyle(.secondary) }
+                        if photos.isEmpty && state == .done { Text("A photo taken for another item also shows this.").foregroundStyle(.secondary) }
+                    }
+                    ForEach(photos, id: \.0) { photo in
+                        Section {
+                            PhotoThumbnail(visitID: visitID, assetID: photo.0).aspectRatio(4 / 3, contentMode: .fit)
+                                .listRowInsets(EdgeInsets())
+                            if !photo.2.isEmpty { Label(photo.2, systemImage: "exclamationmark.bubble").foregroundStyle(.attention) }
+                        } footer: {
+                            Text(photo.1, format: .dateTime.hour().minute())
+                        }
+                    }
+                }
+                .navigationTitle(shot.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+                .safeAreaInset(edge: .bottom) {
+                    if canCapture {
+                        Button(state == .done ? "Take another photo" : "Take the photo", systemImage: "camera", action: capture)
+                            .buttonStyle(.primary)
+                            .padding()
+                            .background(.bar)
+                    }
+                }
+            }
+        }
+    }
 }
 
 struct VisitView: View {
@@ -17,6 +112,7 @@ struct VisitView: View {
     @State private var isRecording = false
     @State private var isFinishing = false
     @State private var isChoosingAfterFinish: CaptureTarget?
+    @State private var openShot: Shot?
 
     var body: some View {
         if let visit = store.visit(visitID) {
@@ -25,6 +121,9 @@ struct VisitView: View {
             List {
                 VisitHeader(address: visit.address, date: visit.scheduledAt, progress: VisitProgress(visit: visit, captures: captures))
                 SyncNotice()
+                if canCapture, let next = nextTarget(visit, captures) {
+                    NextShotCard(title: next.title, help: next.help, isRetake: next.isRetake) { target = next }
+                }
                 if !visit.tasks.isEmpty {
                     Section("Your office needs") {
                         ForEach(visit.tasks) { task in
@@ -36,7 +135,12 @@ struct VisitView: View {
                     }
                 }
                 ShotSections(shots: visit.shots, assets: visit.assets, captures: captures, visitID: visitID) { shot in
-                    target = CaptureTarget(shotID: shot.id, taskID: nil, title: shot.title, help: shot.help)
+                    // An empty slot goes straight to the camera. Otherwise the worker first sees what is already there.
+                    if ShotState.of(shot, assets: visit.assets, captures: captures) == .missing, canCapture {
+                        target = CaptureTarget(shotID: shot.id, taskID: nil, title: shot.title, help: shot.help)
+                    } else {
+                        openShot = shot
+                    }
                 }
                 .disabled(!canCapture)
                 ExtrasSection(visitID: visitID, assets: visit.assets, captures: captures)
@@ -51,6 +155,12 @@ struct VisitView: View {
                              keepWorking: { store.cancelFinish(visitID) })
             }
             .fullScreenCover(item: $target) { CameraScreen(visitID: visitID, target: $0) }
+            .sheet(item: $openShot) { shot in
+                ShotSheet(visitID: visitID, shot: shot, canCapture: canCapture) {
+                    openShot = nil
+                    target = CaptureTarget(shotID: shot.id, taskID: nil, title: shot.title, help: shot.help)
+                }
+            }
             .sheet(isPresented: $isRecording) { RecorderView(visitID: visitID, taskID: nil, prompt: "Say what you saw or what the customer told you.") }
             .sheet(item: $noteTask) { RecorderView(visitID: visitID, taskID: $0.id, prompt: "\($0.title)\n\($0.instructions)") }
             .sheet(isPresented: $isFinishing, onDismiss: {
@@ -71,6 +181,10 @@ struct VisitView: View {
             ContentUnavailableView("This visit is no longer assigned to you", systemImage: "person.crop.circle.badge.xmark",
                                    description: Text("Files you haven't sent yet are still listed under Visits."))
         }
+    }
+
+    private func nextTarget(_ visit: Visit, _ captures: [Capture]) -> CaptureTarget? {
+        CaptureTarget.next(in: visit, captures: captures)
     }
 
     private func isWaitingForServer(_ visit: Visit, _ captures: [Capture]) -> Bool {
@@ -315,14 +429,11 @@ struct VisitActions: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Keep working on this visit", action: keepWorking).frame(minHeight: 44)
             } else if status.acceptsCaptures {
-                HStack(spacing: 10) {
-                    Button(action: addPhoto) { Image(systemName: "camera").frame(width: 56, height: 56) }
-                        .accessibilityLabel("Add another photo")
-                    Button(action: addNote) { Image(systemName: "mic").frame(width: 56, height: 56) }
-                        .accessibilityLabel("Record a voice note")
-                    Button("Check and finish", action: finish).buttonStyle(.primary)
+                HStack(spacing: 6) {
+                    BarButton(title: "Photo", systemImage: "camera", action: addPhoto).accessibilityLabel("Add another photo")
+                    BarButton(title: "Note", systemImage: "mic", action: addNote).accessibilityLabel("Record a voice note")
+                    Button("Check and finish", action: finish).buttonStyle(.primary).padding(.leading, 6)
                 }
-                .font(.title3)
             } else {
                 Label(status.title, systemImage: "checkmark.seal").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -330,5 +441,21 @@ struct VisitActions: View {
         .padding(.horizontal)
         .padding(.vertical, 10)
         .background(.bar)
+    }
+}
+
+struct BarButton: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: systemImage).font(.title3)
+                Text(title).font(.caption2.weight(.medium))
+            }
+            .frame(width: 58, height: 56)
+        }
     }
 }

@@ -69,7 +69,8 @@ export function nextSteps(visit: Pick<VisitRow, "checklist" | "result">): NextSt
   const slotTitle = new Map(imageSlots(visit.checklist).map((s) => [s.partId, s.partTitle || s.itemTitle]));
   const photos = slots
     .filter((s) => s.required && (s.status === "missing" || s.status === "needs_human"))
-    .map((s): NextStep => ({ kind: "photo", id: s.partId, title: slotTitle.get(s.partId) ?? "Photo", detail: s.note, retake: s.status === "needs_human" }));
+    // "No matching photo." only repeats what the list says; notes about what was said or why to retake stay.
+    .map((s): NextStep => ({ kind: "photo", id: s.partId, title: slotTitle.get(s.partId) ?? "Photo", detail: s.note === "No matching photo." ? "" : s.note, retake: s.status === "needs_human" }));
   const requiredItems = new Set(
     visit.checklist.blocks.flatMap((b) => b.segments.flatMap((s) => s.items)).filter((i) => "required" in i && i.required).map((i) => i.id),
   );
@@ -132,6 +133,14 @@ export class Visits {
       await this.checkAssignee(sql, actor, assigneeId);
       await sql.query("UPDATE visits SET assignee_id = $2, updated_at = now() WHERE id = $1", [id, assigneeId]);
       return { type: "visit.assigned" };
+    });
+  }
+
+  async updateDetails(actor: Actor, id: string, v: { customerName: string; address: string; scheduledAt: string }): Promise<void> {
+    this.requirePlanner(actor);
+    await this.change(actor, id, ["scheduled", "in_progress", "needs_field", "submitted", "in_review"], async (sql) => {
+      await sql.query("UPDATE visits SET customer_name = $2, address = $3, scheduled_at = $4, updated_at = now() WHERE id = $1", [id, v.customerName, v.address, v.scheduledAt]);
+      return { type: "visit.details_changed" };
     });
   }
 

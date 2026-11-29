@@ -70,6 +70,10 @@ test("other companies and unassigned workers can't see a visit", async () => {
   assert.equal((await visits.list(eva)).length, 0);
   await assert.rejects(visits.approve(tom, id, true), domain(403));
   await assert.rejects(visits.assign(planner, id, stranger.userId), domain(400));
+  const details = { customerName: "New name", address: "Street 1", scheduledAt: now() };
+  await assert.rejects(visits.updateDetails(tom, id, details), domain(403));
+  await visits.updateDetails(planner, id, details);
+  assert.equal((await visits.get(tom, id)).address, "Street 1");
 });
 
 test("a repeated upload is one file; damaged, reused or fake uploads are refused", async () => {

@@ -52,7 +52,7 @@ export async function seedDemo(db: Db, visits: Visits, admin: Actor, dirs: Visit
     const { checklist, photos, sources } = await visitInputs(fixture, dirs);
     const scheduledAt = at(0, 8 + i * 2);
     const visitId = await visits.create(admin, {
-      checklist, customerName: fixture.title.split(" — ")[0]!, address: fixture.title.split(" — ")[1] ?? "", scheduledAt, assigneeId: field.userId,
+      checklist, customerName: fixture.title.split(" — ")[0]!, address: `Musterstraße ${i * 4 + 3}, 12345 Musterstadt`, scheduledAt, assigneeId: field.userId,
     });
     for (const s of sources)
       await visits.addAsset(admin, visitId, {
@@ -68,6 +68,6 @@ export async function seedDemo(db: Db, visits: Visits, admin: Actor, dirs: Visit
     // The last visit stays with the worker, so both sides of the workflow have something to show.
     if (i < files.length - 1) await visits.submit(field, visitId, ids);
     if (i === 0)
-      await visits.create(admin, { checklist, customerName: "Neumann", address: "New visit", scheduledAt: at(1, 9), assigneeId: field.userId });
+      await visits.create(admin, { checklist, customerName: "Neumann", address: "Beispielweg 8, 12345 Musterstadt", scheduledAt: at(1, 9), assigneeId: field.userId });
   }
 }

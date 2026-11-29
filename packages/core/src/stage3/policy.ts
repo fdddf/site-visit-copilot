@@ -143,7 +143,10 @@ export function applyLock(item: AnswerItem, result: ItemResult, lock: HumanLock 
 
 /** Ids like (t3_c024) help the model cite, but mean nothing to a planner, who sees the evidence itself. */
 export const withoutClaimIds = (text: string) =>
-  text.replace(/\s*\((?:[a-z]+\d+_c\d+(?:,\s*|\s+and\s+)?)+\)/g, "");
+  text
+    .replace(/\s*\((?:(?:[a-z]+\d+_c\d+|photo_\d+)(?:,\s*|\s+and\s+)?)+\)/g, "")
+    .replace(/\b(?:in |on )?photos? photo_\d+(?:(?:,\s*|\s+and\s+)photo_\d+)*/gi, (m) => (/^(in|on) /i.test(m) ? `${m.split(" ")[0]} the photo` : "the photo"))
+    .replace(/\bphoto_\d+(?:(?:,\s*|\s+and\s+)photo_\d+)*/g, "the photo");
 
 /** Deterministic photo-to-slot assignment: usable photos above the threshold, best first, capped per slot. */
 export function assignSlots(slots: ImageSlot[], photos: Stage1Result[], intents: Map<string, string[]> = new Map()): SlotResult[] {

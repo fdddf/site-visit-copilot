@@ -1,0 +1,683 @@
+{
+ "model": "gemini-4-hydrogen",
+ "checks": [
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "When should the project be carried out?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Desired system size in kWp",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Does the customer want smart energy management?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Competing offer received?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Is the building listed (heritage protection)?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Ownership",
+   "pass": false,
+   "wrongFill": false,
+   "got": "marked as missing",
+   "expected": "filled in or left for the planner: Owner and primary residence"
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Can scaffolding be put up?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Roof pitch",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Tile type",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Meter cabinet replacement",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "How is hot water supplied?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Is there a solar thermal system?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "What are the dimensions of the narrowest and lowest passage on the way to the room where the new heat pump's indoor unit will stand?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "How far is the heat pump's location from neighbouring buildings?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Option for reduced grid fees (§ 14a EnWG)",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Option for reduced grid fees (§ 14a EnWG)",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Existing PV system (incl. balcony solar)",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Property type",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Meters need merging?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Meter number",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Customer's date of birth",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "item",
+   "name": "Apply for a meter?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Open meter cabinet",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Roof tile",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Roof surfaces to cover",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Current heating system",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Nameplate of the current heating system",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Location of the heat pump indoor unit",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Wall penetration, inside",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Wall penetration, outside",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Location, showing some of the surroundings",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Scaffolding area on every side of the house that needs it",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Service connection box",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "slot",
+   "name": "Meter 1.8.0 (readable meter number and reading)",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "flag",
+   "name": "old_meter_cabinet",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "flag",
+   "name": "screw_in_fuses",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "flag",
+   "name": "main_fuse_hidden",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v1",
+   "kind": "no_flag",
+   "name": "asbestos_suspected",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "When should the project be carried out?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Desired system size in kWp",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Competing offer received?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Is the building listed (heritage protection)?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Ownership",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Can scaffolding be put up?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Tile type",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Meter cabinet replacement",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "How is hot water supplied?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Is there a solar thermal system?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "How far is the heat pump's location from neighbouring buildings?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Option for reduced grid fees (§ 14a EnWG)",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Connection to the control box",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Existing PV system (incl. balcony solar)",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Details of the existing system (kWp, inverter type, year installed)",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Property type",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Meters need merging?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Meter change needed?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "item",
+   "name": "Apply for a meter?",
+   "pass": false,
+   "wrongFill": false,
+   "got": "left for the planner",
+   "expected": "filled in: No"
+  },
+  {
+   "visit": "v2",
+   "kind": "slot",
+   "name": "Open meter cabinet",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "slot",
+   "name": "Roof tile",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "slot",
+   "name": "Solar thermal system, outside view",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "slot",
+   "name": "Current heating system",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "slot",
+   "name": "Location, showing some of the surroundings",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "slot",
+   "name": "Service connection box",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "slot",
+   "name": "Meter 1.8.0 (readable meter number and reading)",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "slot",
+   "name": "Meter 2.8.0",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "flag",
+   "name": "asbestos_suspected",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "flag",
+   "name": "existing_system",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "no_flag",
+   "name": "old_meter_cabinet",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v2",
+   "kind": "no_flag",
+   "name": "screw_in_fuses",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "Tile type",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "Meter cabinet replacement",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "How is hot water supplied?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "Is there a solar thermal system?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "How far is the heat pump's location from neighbouring buildings?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "What are the dimensions of the narrowest and lowest passage on the way to the room where the new heat pump's indoor unit will stand?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "Property type",
+   "pass": false,
+   "wrongFill": true,
+   "got": "filled in: Single-family house",
+   "expected": "left for the planner or marked as missing"
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "Is the building listed (heritage protection)?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "Option for reduced grid fees (§ 14a EnWG)",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "Connection to the control box",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "Apply for a meter?",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "item",
+   "name": "Meter number",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Open meter cabinet",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Roof tile",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Solar thermal system, outside view",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Current heating system",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Nameplate of the current heating system",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Location of the heat pump indoor unit",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Wall penetration, inside",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Wall penetration, outside",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Location, showing some of the surroundings",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Service connection box",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "slot",
+   "name": "Meter 1.8.0 (readable meter number and reading)",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "flag",
+   "name": "old_meter_cabinet",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "flag",
+   "name": "no_free_meter_space",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "flag",
+   "name": "existing_system",
+   "pass": true,
+   "wrongFill": false
+  },
+  {
+   "visit": "v3",
+   "kind": "no_flag",
+   "name": "asbestos_suspected",
+   "pass": true,
+   "wrongFill": false
+  }
+ ]
+}

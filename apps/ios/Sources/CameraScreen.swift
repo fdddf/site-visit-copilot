@@ -110,9 +110,26 @@ struct CameraScreen: View {
     @Environment(FieldStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let visitID: String
-    let target: CaptureTarget
+    @State private var target: CaptureTarget
     @State private var model = CameraModel()
     @State private var pickedItem: PhotosPickerItem?
+    @State private var saved: String?
+    /// Photos the worker chose to skip in this session, so "next" moves on.
+    @State private var skipped: Set<String> = []
+
+    init(visitID: String, target: CaptureTarget) {
+        self.visitID = visitID
+        _target = State(initialValue: target)
+    }
+
+    /// Only for guided photos: a free or task photo closes the camera when it's taken.
+    private var isGuided: Bool { target.shotID != nil && target.taskID == nil }
+    private func next(after shotID: String?) -> CaptureTarget? {
+        guard isGuided, let visit = store.visit(visitID) else { return nil }
+        // The photo just taken is still being checked, so it counts as done for now.
+        return CaptureTarget.next(in: visit, captures: store.captures(for: visitID), skipping: skipped.union([shotID].compactMap(\.self)))
+    }
+    private var progress: VisitProgress? { store.visit(visitID).map { VisitProgress(visit: $0, captures: store.captures(for: visitID)) } }
 
     var body: some View {
         ZStack {
@@ -121,7 +138,11 @@ struct CameraScreen: View {
                 PhotoReview(photo: photo, retake: { model.photo = nil }, use: { save(photo) })
             } else {
                 VStack(spacing: 0) {
-                    CameraGuide(title: target.title, help: target.help, close: { dismiss() })
+                    CameraGuide(title: target.title, help: target.help, isRetake: target.isRetake, progress: isGuided ? progress : nil, saved: saved, close: { dismiss() },
+                                skip: isGuided ? {
+                                    skipped.insert(target.shotID ?? "")
+                                    if let next = next(after: target.shotID) { target = next } else { dismiss() }
+                                } : nil)
                     CameraContent(phase: model.phase, session: model.camera.session)
                     CameraControls(canShoot: model.phase == .ready && !model.isBusy, isFlashOn: $model.isFlashOn, pickedItem: $pickedItem) {
                         Task { await model.shoot() }
@@ -144,7 +165,14 @@ struct CameraScreen: View {
     private func save(_ photo: PreparedPhoto) {
         do {
             try store.add(photo.jpeg, kind: .photo, visitID: visitID, shotID: target.shotID, taskID: target.taskID)
-            dismiss()
+            guard let next = next(after: target.shotID) else { return dismiss() }
+            saved = target.title
+            model.photo = nil
+            target = next
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                saved = nil
+            }
         } catch {
             model.error = error.localizedDescription
         }
@@ -154,19 +182,32 @@ struct CameraScreen: View {
 struct CameraGuide: View {
     let title: String
     let help: String
+    let isRetake: Bool
+    let progress: VisitProgress?
+    let saved: String?
     let close: () -> Void
+    let skip: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title3.bold())
-                if !help.isEmpty { Text(help).font(.subheadline).foregroundStyle(.white.opacity(0.8)) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button("Done", action: close).font(.headline).frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                Spacer()
+                if let progress { Text("\(progress.done) of \(progress.total) required").font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.8)) }
+                Spacer()
+                if let skip { Button("Skip", action: skip).frame(minWidth: 44, minHeight: 44, alignment: .trailing) }
             }
-            Spacer()
-            Button("Close", systemImage: "xmark", action: close).labelStyle(.iconOnly).font(.title3).frame(width: 44, height: 44)
+            if let saved {
+                Label("Saved: \(saved)", systemImage: "checkmark.circle.fill").font(.subheadline).foregroundStyle(Color(red: 0.5, green: 0.88, blue: 0.77))
+                    .transition(.opacity)
+            }
+            Text(isRetake ? "Retake: \(title)" : title).font(.title3.bold())
+            if !help.isEmpty { Text(help).font(.subheadline).foregroundStyle(.white.opacity(0.8)).lineLimit(3) }
         }
         .foregroundStyle(.white)
-        .padding()
+        .padding(.horizontal)
+        .padding(.bottom, 10)
+        .animation(.default, value: saved)
     }
 }
 

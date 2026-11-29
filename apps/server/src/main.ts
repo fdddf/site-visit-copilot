@@ -35,7 +35,7 @@ const app = createApp({
     const path = join(dirs.dataDir, "checklist.example.en.json");
     return existsSync(path) ? loadChecklist(path) : undefined;
   },
-  evalFile: "out/eval.json", webDir: "apps/web/dist", secureCookies: onCloudRun, trustProxy: onCloudRun,
+  evalFile: "fixtures/eval-report.json", webDir: "apps/web/dist", secureCookies: onCloudRun, trustProxy: onCloudRun,
 });
 const server = serve({ fetch: app.fetch, port: Number(env.PORT || 8787), hostname: onCloudRun ? "0.0.0.0" : env.HOST || "127.0.0.1" }, (i) =>
   console.log(`Site Visit Copilot: http://localhost:${i.port}`),

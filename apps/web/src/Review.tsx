@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowLeft, Camera, Download, ImagePlus, MessageSquareText, Plus, RefreshCw, Undo2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, ArrowLeft, Camera, Check, ChevronDown, ChevronUp, CircleDashed, Download, Ellipsis, MessageSquareText, Plus, RefreshCw, Undo2 } from "lucide-react";
 import type { AnswerItem, AnswerValue, Checklist, Evidence, Flag, ItemResult, ItemStatus, SlotResult } from "@svc/core";
 import { api, ApiError, type Me, type Rule, type Status, type Step, type Team, type Visit } from "./api.ts";
 import { preparePhoto } from "./media.ts";
-import { ActionForm, LEVEL, Modal, Quote, RULES, StatusMark, VISIT_STATUS } from "./ui.tsx";
+import { ActionForm, Labelled, LEVEL, Modal, Quote, RULES, StatusMark, VISIT_STATUS } from "./ui.tsx";
 
 type Slot = { partId: string; title: string; help: string; required: boolean };
 type Entry = { kind: "question"; id: string; item: AnswerItem } | { kind: "photo"; id: string; slot: Slot };
@@ -34,8 +34,31 @@ const PATH: Array<{ label: string; statuses: Status[] }> = [
   { label: "Checking", statuses: ["submitted"] }, { label: "Review", statuses: ["in_review"] }, { label: "Approved", statuses: ["approved"] },
 ];
 const RULE_TYPES = new Set(["asbestos_suspected", "old_meter_cabinet", "screw_in_fuses", "no_free_meter_space", "main_fuse_hidden", "tight_outdoor_space"]);
+/** Fixed texts, not model output: what a risk means for the project and what to do about it. */
+const ADVICE: Record<string, { why: string; next: string }> = {
+  asbestos_suspected: { why: "Asbestos can stop the roof work and needs specialists.", next: "Don't plan work on this roof until a specialist has checked it." },
+  old_meter_cabinet: { why: "An old cabinet often has to be replaced before PV or a heat pump can be connected.", next: "Have an electrician check it and include a replacement in the offer." },
+  screw_in_fuses: { why: "Screw-in fuses usually mean an outdated electrical installation.", next: "Have an electrician check it before the offer." },
+  no_free_meter_space: { why: "New meters or grid equipment may not fit.", next: "Ask the electrician whether the cabinet can be extended." },
+  main_fuse_hidden: { why: "Without the main fuse rating, it's unclear whether the connection is strong enough.", next: "Get the rating from the grid operator or an electrician." },
+  existing_system: { why: "Existing systems change the electrical plan and the grid registration.", next: "Confirm whether it stays, and add it to the plan." },
+  roof_damage: { why: "Damage should be repaired before modules are installed.", next: "Ask for a roofer's assessment." },
+  shading: { why: "Shade reduces the yield.", next: "Include it in the yield simulation." },
+  tight_outdoor_space: { why: "Noise and distance rules can rule out this spot.", next: "Check the distance and the noise limits." },
+  difficult_indoor_access: { why: "The indoor unit may not fit through.", next: "Compare the measurements with the unit's size." },
+};
+/** One photo often shows several risks. They are read together, so the same picture isn't repeated. */
+function groupRisks(flags: Flag[]): Array<{ key: string; level: Flag["level"]; flags: Flag[]; evidence: Evidence[] }> {
+  const groups = new Map<string, Flag[]>();
+  flags.forEach((f, i) => {
+    const key = photosOf(f.evidence)[0] ?? `flag-${i}`;
+    groups.set(key, [...(groups.get(key) ?? []), f]);
+  });
+  // Flags arrive sorted by level, so a group's first flag is its most serious one.
+  return [...groups].map(([key, list]) => ({ key, flags: list, level: list[0]!.level, evidence: list.flatMap((f) => f.evidence) }));
+}
 const ACTIVITY: Record<string, string> = {
-  "visit.created": "planned the visit", "visit.assigned": "changed the field worker", "asset.added": "added a file", "visit.check_requested": "started a check",
+  "visit.created": "planned the visit", "visit.assigned": "changed the field worker", "visit.details_changed": "changed the details", "asset.added": "added a file", "visit.check_requested": "started a check",
   "visit.submitted": "submitted the visit", "visit.analysed": "finished the analysis", "visit.sent_back": "sent the visit back", "task.skipped": "couldn't do a task",
   "answer.set": "set an answer", "answer.unlocked": "removed their answer", "visit.approved": "approved the visit", "visit.reopened": "reopened the visit",
 };
@@ -146,7 +169,7 @@ function RuleLookup({ type }: { type: string }) {
   if (!rules)
     return (
       <p className="text-sm">
-        <button type="button" className="font-medium text-brand hover:underline" onClick={() => {
+        <button type="button" className="min-h-8 font-medium text-brand hover:underline" onClick={() => {
           setState("Searching…");
           api.rules(type).then(setRules, (e: Error) => setState(e.message));
         }}>Find the rules for this</button> <span role="status" className="text-muted">{state}</span>
@@ -162,16 +185,29 @@ function RuleLookup({ type }: { type: string }) {
 
 function Risks({ visit, flags, canLookUp }: { visit: Visit; flags: Flag[]; canLookUp: boolean }) {
   return (
-    <ul className="space-y-6">
-      {flags.map((f, i) => (
-        <li key={i} className="grid gap-4 border-b border-line pb-6 last:border-0 xl:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="space-y-3">
-            <span className={`inline-block rounded-md border px-2 py-0.5 text-xs font-semibold ${LEVEL[f.level].style}`}>{LEVEL[f.level].label}</span>
-            <p className="text-base">{f.text}</p>
-            {f.evidence.map((e) => e.type === "transcript" && <Quote key={e.claimId} evidence={e} segments={visit.result?.segments ?? []} />)}
-            {canLookUp && RULE_TYPES.has(f.type) && <RuleLookup type={f.type} />}
+    <ul className="max-w-6xl space-y-8">
+      {groupRisks(flags).map((g) => (
+        <li key={g.key} className="grid items-start gap-6 border-b border-line pb-8 last:border-0 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+          <PhotoViewer visit={visit} photos={photosOf(g.evidence)} compact />
+          <div className="space-y-5">
+            <span className={`inline-block rounded-md border px-2 py-0.5 text-xs font-semibold ${LEVEL[g.level].style}`}>{LEVEL[g.level].label}</span>
+            {g.flags.map((f, i) => {
+              const advice = ADVICE[f.type];
+              return (
+                <div key={i} className="space-y-2">
+                  <p className="font-medium">{f.text}</p>
+                  {advice && (
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                      <dt className="text-muted">Why it matters</dt><dd>{advice.why}</dd>
+                      <dt className="text-muted">Next step</dt><dd>{advice.next}</dd>
+                    </dl>
+                  )}
+                  {f.evidence.map((e) => e.type === "transcript" && <Quote key={e.claimId} evidence={e} segments={visit.result?.segments ?? []} />)}
+                  {canLookUp && RULE_TYPES.has(f.type) && <RuleLookup type={f.type} />}
+                </div>
+              );
+            })}
           </div>
-          <PhotoViewer visit={visit} photos={photosOf(f.evidence)} compact />
         </li>
       ))}
       {flags.length === 0 && <li className="text-muted">No risks found in the photos or conversations.</li>}
@@ -204,32 +240,96 @@ function SendBack({ requests, onChange, onSend, onClose }: {
 
 function Before({ visit, team, run }: { visit: Visit; team: Team | undefined; run: (fn: () => Promise<Visit>) => Promise<void> }) {
   const photos = visit.assets.filter((a) => a.kind === "photo");
+  const notes = visit.assets.filter((a) => a.kind === "voice");
+  const covered = new Set(photos.flatMap((p) => p.check?.fits ?? []));
+  const required = readChecklist(visit.checklist).flatMap((s) => s.entries).flatMap((e) => (e.kind === "photo" && e.slot.required ? [e.slot] : []));
+  const done = required.filter((s) => covered.has(s.partId)).length;
   return (
-    <div className="max-w-5xl space-y-6 p-5 lg:p-8">
-      <section className="flex flex-wrap items-end gap-4">
-        <label className="space-y-1.5 text-sm font-medium"><span className="block">Field worker</span>
-          <select className="field w-64" value={visit.assignee?.id ?? ""} onChange={(e) => void run(() => api.assign(visit.id, e.target.value || null))}>
-            <option value="">Not assigned</option>
-            {team?.people.filter((p) => p.role === "field").map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-        </label>
-        {!visit.assignee && <p className="text-sm text-warn">The visit appears on a phone once it's assigned.</p>}
-      </section>
-      <section className="space-y-3">
+    <div className="grid items-start gap-8 p-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:p-8">
+      <section className="space-y-4">
         <h2 className="text-lg font-semibold">{photos.length ? `${photos.length} photos so far` : "No photos yet"}</h2>
-        <p className="text-muted">{photos.length ? "They arrive here while the worker is on site. The review starts after the visit is submitted." : "Photos and voice notes appear here while the worker is on site."}</p>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {photos.length === 0 && <p className="text-muted">Photos and voice notes appear here while the worker is on site.</p>}
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 2xl:grid-cols-5">
           {photos.map((p) => (
-            <figure key={p.id} className="space-y-1">
-              <img src={api.assetUrl(visit.id, p.id)} alt={p.name} loading="lazy" className="aspect-square w-full rounded-lg object-cover" />
-              {p.check && p.check.verdict !== "ok" && <figcaption className="text-xs text-warn">{p.check.message}</figcaption>}
+            <figure key={p.id} className="space-y-1.5">
+              <img src={api.assetUrl(visit.id, p.id)} alt={p.name} loading="lazy" className={`aspect-square w-full rounded-xl object-cover ${p.check && p.check.verdict !== "ok" ? "ring-2 ring-warn" : ""}`} />
+              {!p.check ? <figcaption className="text-xs text-muted">Checking…</figcaption>
+                : p.check.verdict !== "ok" && <figcaption className="line-clamp-3 text-xs text-warn" title={p.check.message}>{p.check.message}</figcaption>}
             </figure>
           ))}
         </div>
+        {notes.length > 0 && (
+          <div className="space-y-2 pt-2">
+            <h2 className="text-lg font-semibold">Voice notes</h2>
+            {notes.map((n) => <p key={n.id} className="max-w-prose">{n.transcript ?? "Turning speech into text…"}</p>)}
+          </div>
+        )}
       </section>
+      <aside className="space-y-6 rounded-xl border border-line bg-white p-5">
+        <Labelled label="Field worker">
+          <select className="field" value={visit.assignee?.id ?? ""} onChange={(e) => void run(() => api.assign(visit.id, e.target.value || null))}>
+            <option value="">Not assigned</option>
+            {team?.people.filter((p) => p.role === "field").map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </Labelled>
+        {!visit.assignee && <p className="text-sm text-warn">The visit appears on a phone once it's assigned.</p>}
+        {required.length > 0 && (
+          <div className="space-y-3">
+            <h2 className="flex justify-between font-semibold">Required photos <span className="tabular-nums">{done} of {required.length}</span></h2>
+            <ul className="space-y-2 text-sm">
+              {required.map((s) => (
+                <li key={s.partId} className={`flex items-start gap-2.5 ${covered.has(s.partId) ? "text-muted" : ""}`}>
+                  {covered.has(s.partId) ? <Check size={17} className="mt-0.5 shrink-0 text-brand" aria-label="Done" /> : <CircleDashed size={17} className="mt-0.5 shrink-0 text-muted" aria-label="Open" />}
+                  {s.title}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </aside>
     </div>
   );
 }
+
+function EditDetails({ visit, onClose, onSaved }: { visit: Visit; onClose: () => void; onSaved: (v: Visit) => void }) {
+  const at = new Date(visit.scheduledAt);
+  const local = new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  return (
+    <Modal title="Edit details" onClose={onClose}>
+      <ActionForm submit="Save" onSubmit={async (f) => onSaved(await api.details(visit.id, {
+        customer: String(f.get("customer")), address: String(f.get("address")), scheduledAt: new Date(String(f.get("at"))).toISOString(),
+      }))}>
+        <Labelled label="Customer"><input name="customer" required maxLength={120} defaultValue={visit.customer} className="field" /></Labelled>
+        <Labelled label="Address"><input name="address" maxLength={200} defaultValue={visit.address} className="field" autoComplete="off" /></Labelled>
+        <Labelled label="Date and time"><input name="at" type="datetime-local" required defaultValue={local} className="field" /></Labelled>
+      </ActionForm>
+    </Modal>
+  );
+}
+
+/** Rare actions, so the header only shows what moves the visit forward. */
+function MoreMenu({ children }: { children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    addEventListener("pointerdown", onPointer);
+    addEventListener("keydown", onKey);
+    return () => {
+      removeEventListener("pointerdown", onPointer);
+      removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" className="btn px-2.5" aria-label="More actions" aria-expanded={open} onClick={() => setOpen(!open)}><Ellipsis size={20} aria-hidden /></button>
+      {open && <div className="absolute z-20 mt-1 w-56 rounded-xl border border-line bg-white p-1.5 shadow-lg max-sm:left-0 sm:right-0">{children(() => setOpen(false))}</div>}
+    </div>
+  );
+}
+const menuItem = "flex min-h-10 w-full cursor-pointer items-center rounded-lg px-3 text-left text-sm hover:bg-canvas focus-within:outline-2 focus-within:outline-brand";
 
 export function Review({ id, me, changes }: { id: string; me: Me; changes: number }) {
   const [visit, setVisit] = useState<Visit>();
@@ -238,9 +338,21 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
   const [chosenView, setView] = useState<string>();
   const [selected, setSelected] = useState("");
   const [requests, setRequests] = useState<Request[]>([]);
-  const [dialog, setDialog] = useState<"send" | "approve" | "activity">();
+  const [dialog, setDialog] = useState<"send" | "approve" | "activity" | "details">();
   const [uploading, setUploading] = useState("");
+  const lastIndex = useRef(0);
+  const move = useRef((_: number) => {});
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && e.target.closest("input:not([type=radio]):not([type=checkbox]), textarea, select, dialog");
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "j") move.current(1);
+      if (e.key === "k") move.current(-1);
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => {
     let active = true;
     api.visit(id).then((v) => active && setVisit(v), (e: Error) => active && setError(e.message));
@@ -283,7 +395,24 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
   // Serious risks come first: they can change the whole plan.
   const view = chosenView ?? (data?.flags.some((f) => f.level === "high") ? "risks" : "attention");
   const shown = view === "attention" ? (data?.attention ?? []) : (data?.sections.find((s) => s.key === view)?.entries ?? []);
-  const current = shown.find((e) => e.id === selected) ?? shown[0];
+  // After a decision, the item leaves the queue. Its neighbour takes its place, so the planner keeps their position.
+  const position = shown.findIndex((e) => e.id === selected);
+  const index = position >= 0 ? position : Math.min(lastIndex.current, shown.length - 1);
+  const current = shown[Math.max(0, index)];
+  const openCount = data?.attention.length ?? 0;
+  const select = (i: number) => {
+    const next = shown[i];
+    if (!next) return;
+    lastIndex.current = i;
+    setSelected(next.id);
+    document.getElementById(`entry-${next.id}`)?.scrollIntoView({ block: "nearest" });
+  };
+  move.current = (step) => view !== "risks" && select(index + step);
+  const open = (key: string) => {
+    lastIndex.current = 0;
+    setSelected("");
+    setView(key);
+  };
   const request = (r: Omit<Request, "instructions">, instructions = "") =>
     setRequests((all) => (all.some((x) => x.targetId === r.targetId) ? all : [...all, { ...r, instructions }]));
   const isRequested = (targetId: string) => requests.some((r) => r.targetId === targetId);
@@ -323,41 +452,44 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
 
   return (
     <div className="flex min-h-dvh flex-col lg:h-dvh">
-      <header className="space-y-4 border-b border-line bg-white px-5 py-4 lg:px-8">
+      <header className="space-y-3 border-b border-line bg-white px-5 py-4 lg:px-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <a href="#/visits" className="mb-1 inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={16} aria-hidden />Visits</a>
             <h1 className="text-2xl font-semibold">{visit.customer}</h1>
-            <p className="text-sm text-muted">{[visit.address, visit.assignee?.name, new Date(visit.scheduledAt).toLocaleDateString()].filter(Boolean).join(", ")}</p>
+            <p className="text-sm text-muted">{[visit.address, visit.assignee?.name, new Date(visit.scheduledAt).toLocaleDateString()].filter(Boolean).join(" · ")}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn" onClick={() => setDialog("activity")}>Activity</button>
-            {visit.status !== "approved" && (
-              <>
-                <label className="btn cursor-pointer focus-within:outline-2 focus-within:outline-brand"><ImagePlus size={17} aria-hidden />Add photos
-                  <input type="file" accept="image/*" multiple className="sr-only" disabled={Boolean(uploading)} onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; if (f.length) void addPhotos(f); }} />
-                </label>
-                <label className="btn cursor-pointer focus-within:outline-2 focus-within:outline-brand"><MessageSquareText size={17} aria-hidden />Add transcript
-                  <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void addTranscript(f); }} />
-                </label>
-              </>
-            )}
             {editable && (
               <>
-                <button type="button" className="btn" disabled={requests.length === 0} title={requests.length ? undefined : "Choose missing points with “Ask the worker” first"} onClick={() => setDialog("send")}>
-                  <Undo2 size={17} aria-hidden />Send back{requests.length > 0 && ` (${requests.length})`}
-                </button>
-                <button type="button" className="btn-primary" disabled={!analysis.current || analysis.running} onClick={() => {
+                {requests.length > 0 && <button type="button" className="btn-primary" onClick={() => setDialog("send")}><Undo2 size={17} aria-hidden />Send back ({requests.length})</button>}
+                <button type="button" className={openCount || requests.length ? "btn" : "btn-primary"} disabled={!analysis.current || analysis.running} onClick={() => {
                   api.approve(id, false).then(setVisit, (e: ApiError) => (typeof e.data?.openPoints === "number" ? setDialog("approve") : setError(e.message)));
-                }}>Approve</button>
+                }}>{openCount ? `Approve with ${openCount} open` : "Approve"}</button>
               </>
             )}
-            {visit.status === "approved" && (
-              <>
-                <button type="button" className="btn" onClick={() => void run(() => api.act(id, "reopen"))}>Reopen</button>
-                <a className="btn-primary" href={api.exportUrl(id)} download><Download size={17} aria-hidden />Export checklist</a>
-              </>
-            )}
+            {visit.status === "approved" && <a className="btn-primary" href={api.exportUrl(id)} download><Download size={17} aria-hidden />Export checklist</a>}
+            <MoreMenu>
+              {(close) => (
+                <>
+                  <button type="button" className={menuItem} onClick={() => { close(); setDialog("activity"); }}>Activity</button>
+                  {visit.status === "approved" ? (
+                    <button type="button" className={menuItem} onClick={() => { close(); void run(() => api.act(id, "reopen")); }}>Reopen</button>
+                  ) : (
+                    <>
+                      <button type="button" className={menuItem} onClick={() => { close(); setDialog("details"); }}>Edit details</button>
+                      <label className={menuItem}>Add photos
+                        <input type="file" accept="image/*" multiple className="sr-only" disabled={Boolean(uploading)} onChange={(e) => { const f = [...(e.target.files ?? [])]; close(); if (f.length) void addPhotos(f); }} />
+                      </label>
+                      <label className={menuItem}>Add transcript
+                        <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; close(); if (f) void addTranscript(f); }} />
+                      </label>
+                      {visit.result && !analysis.running && <button type="button" className={menuItem} onClick={() => { close(); void run(() => api.act(id, "analyse")); }}>Analyse again</button>}
+                    </>
+                  )}
+                </>
+              )}
+            </MoreMenu>
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -380,27 +512,34 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
       </header>
 
       {!data || visit.status === "scheduled" || visit.status === "in_progress" ? (
-        <div className="lg:overflow-y-auto">
+        <div className="min-h-0 flex-1 lg:overflow-y-auto">
           {visit.status === "submitted" ? <p className="p-8 text-muted">The photos and conversations are being compared. The review opens by itself.</p> : <Before visit={visit} team={team} run={run} />}
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 lg:grid-cols-[17rem_minmax(0,1fr)]">
-          <nav aria-label="Checklist sections" className="space-y-1 border-b border-line p-3 lg:overflow-y-auto lg:border-r lg:border-b-0">
-            <button type="button" aria-current={view === "attention"} className={navClass} onClick={() => setView("attention")}>
+        <div className="grid min-h-0 flex-1 max-lg:content-start lg:grid-cols-[15rem_minmax(0,1fr)]">
+          <div className="border-b border-line p-4 lg:hidden">
+            <select aria-label="Checklist section" className="field font-medium" value={view} onChange={(e) => open(e.target.value)}>
+              <option value="attention">Needs your decision ({openCount})</option>
+              <option value="risks">Risks ({data.flags.length})</option>
+              {data.sections.map((s) => <option key={s.key} value={s.key}>{s.number} {s.name}</option>)}
+            </select>
+          </div>
+          <nav aria-label="Checklist sections" className="space-y-0.5 border-r border-line p-3 max-lg:hidden lg:overflow-y-auto">
+            <button type="button" aria-current={view === "attention"} className={navClass} onClick={() => open("attention")}>
               <span className="flex-1">Needs your decision</span><span className="tabular-nums">{data.attention.length}</span>
             </button>
-            <button type="button" aria-current={view === "risks"} className={navClass} onClick={() => setView("risks")}>
+            <button type="button" aria-current={view === "risks"} className={navClass} onClick={() => open("risks")}>
               <AlertTriangle size={17} className={data.flags.some((f) => f.level === "high") ? "text-risk" : "text-muted"} aria-hidden />
               <span className="flex-1">Risks</span><span className="tabular-nums">{data.flags.length}</span>
             </button>
             <div className="my-2 border-t border-line" />
             {data.sections.map((s) => {
-              const open = s.entries.filter(data.needsYou).length;
+              const todo = s.entries.filter(data.needsYou).length;
               return (
-                <button key={s.key} type="button" aria-current={view === s.key} className={navClass} onClick={() => setView(s.key)}>
+                <button key={s.key} type="button" aria-current={view === s.key} className={navClass} onClick={() => open(s.key)}>
                   <span className="w-7 shrink-0 text-muted tabular-nums">{s.number}</span>
                   <span className="min-w-0 flex-1">{s.name}</span>
-                  {open > 0 ? <span className="text-warn tabular-nums" aria-label={`${open} open`}>{open}</span> : <StatusMark status="filled" />}
+                  {todo > 0 ? <span className="text-warn tabular-nums" aria-label={`${todo} open`}>{todo}</span> : <StatusMark status="filled" />}
                 </button>
               );
             })}
@@ -411,11 +550,11 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
           ) : !current ? (
             <p className="p-8">Nothing is open here. {editable && "You can approve this visit."}</p>
           ) : (
-            <div className="grid min-h-0 xl:grid-cols-[minmax(18rem,26rem)_minmax(0,1fr)]">
-              <ul aria-label="Questions and photos" className="divide-y divide-line border-r border-line bg-white max-xl:max-h-80 max-xl:overflow-y-auto xl:overflow-y-auto">
-                {shown.map((e) => (
-                  <li key={e.id}>
-                    <button type="button" aria-current={e.id === current.id} onClick={() => setSelected(e.id)} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-canvas aria-[current=true]:bg-brand-soft">
+            <div className="grid min-h-0 lg:grid-cols-[18rem_minmax(0,1fr)]">
+              <ul aria-label="Questions and photos" className="divide-y divide-line border-r border-line bg-white max-lg:max-h-64 max-lg:overflow-y-auto max-lg:border-b lg:overflow-y-auto">
+                {shown.map((e, i) => (
+                  <li key={e.id} id={`entry-${e.id}`}>
+                    <button type="button" aria-current={e.id === current.id} onClick={() => select(i)} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-canvas aria-[current=true]:bg-brand-soft">
                       <StatusMark status={data.statusOf(e)} locked={e.kind === "question" && data.itemById.get(e.id)?.lockedByHuman} />
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm font-medium">{title(e)}</span>
@@ -426,10 +565,17 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
                   </li>
                 ))}
               </ul>
-              <article aria-label={title(current)} className="space-y-5 p-5 lg:overflow-y-auto lg:p-8">
-                <header className="space-y-2">
+              <article key={current.id} aria-label={title(current)} className="space-y-5 p-5 lg:overflow-y-auto lg:p-6">
+                <header className="flex items-start justify-between gap-4">
+                  <div className="space-y-1.5">
                   <h2 className="text-xl font-semibold">{title(current)}</h2>
                   <StatusMark status={data.statusOf(current)} locked={current.kind === "question" && data.itemById.get(current.id)?.lockedByHuman} showLabel />
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <span className="mr-2 text-sm text-muted tabular-nums">{index + 1} of {shown.length}</span>
+                    <button type="button" className="btn px-2.5" title="Previous (K)" aria-label="Previous" disabled={index <= 0} onClick={() => select(index - 1)}><ChevronUp size={18} aria-hidden /></button>
+                    <button type="button" className="btn px-2.5" title="Next (J)" aria-label="Next" disabled={index >= shown.length - 1} onClick={() => select(index + 1)}><ChevronDown size={18} aria-hidden /></button>
+                  </div>
                 </header>
                 {current.kind === "question"
                   ? <QuestionDetail visit={visit} item={current.item} result={data.itemById.get(current.id)!} editable={editable} run={run} setVisit={setVisit} />
@@ -453,6 +599,7 @@ export function Review({ id, me, changes }: { id: string; me: Me; changes: numbe
           setDialog(undefined);
         }} />
       )}
+      {dialog === "details" && <EditDetails visit={visit} onClose={() => setDialog(undefined)} onSaved={(v) => { setVisit(v); setDialog(undefined); }} />}
       {dialog === "approve" && (
         <Modal title="Approve with open points?" onClose={() => setDialog(undefined)}>
           <ActionForm submit="Approve anyway" onSubmit={async () => {
@@ -486,11 +633,11 @@ function QuestionDetail({ visit, item, result, editable, run, setVisit }: {
 }) {
   const evidence = [...result.evidence, ...result.candidates.flatMap((c) => c.evidence)];
   return (
-    <div className="grid gap-8 2xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,1fr)]">
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_17rem]">
       <div className="space-y-4">
         {evidence.length ? <EvidencePanel key={item.itemId} visit={visit} evidence={evidence} /> : <p className="text-muted">There is no evidence for this question.</p>}
       </div>
-      <div className="space-y-4">
+      <div className="space-y-4 rounded-xl border border-line bg-white p-4 xl:sticky xl:top-0">
         <p className="text-sm text-muted">{RULES[result.rule] ?? result.rule}</p>
         {result.note && <p className="text-sm">{result.note}</p>}
         {result.revalidationAlert && <p role="alert" className="rounded-lg bg-warn-soft p-3 text-sm text-warn">{result.revalidationAlert}</p>}

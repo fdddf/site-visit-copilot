@@ -3,6 +3,24 @@ import SwiftUI
 struct VisitListView: View {
     @Environment(FieldStore.self) private var store
     @State private var path: [String] = []
+    @State private var isShowingAccount = false
+
+    /// Work the office sent back first, then by day.
+    private func days(_ visits: [Visit]) -> [(title: String, visits: [Visit])] {
+        let calendar = Calendar.current
+        var groups: [(title: String, visits: [Visit])] = []
+        let sentBack = visits.filter { $0.status == .needs_field }
+        if !sentBack.isEmpty { groups.append((String(localized: "Sent back to you"), sentBack)) }
+        for visit in visits where visit.status != .needs_field {
+            let date = visit.scheduledAt
+            let title = calendar.isDateInToday(date) ? String(localized: "Today")
+                : calendar.isDateInTomorrow(date) ? String(localized: "Tomorrow")
+                : calendar.isDateInYesterday(date) || date < .now ? String(localized: "Earlier")
+                : date.formatted(.dateTime.weekday(.wide).day().month())
+            if let index = groups.firstIndex(where: { $0.title == title }) { groups[index].visits.append(visit) } else { groups.append((title, [visit])) }
+        }
+        return groups
+    }
 
     private var open: [Visit] {
         store.visits.filter(\.status.acceptsCaptures).sorted {
@@ -20,9 +38,9 @@ struct VisitListView: View {
         NavigationStack(path: $path) {
             List {
                 SyncNotice()
-                if !open.isEmpty {
-                    Section("To do") {
-                        ForEach(open) { visit in
+                ForEach(days(open), id: \.title) { day in
+                    Section(day.title) {
+                        ForEach(day.visits) { visit in
                             NavigationLink(value: visit.id) {
                                 VisitRow(customer: visit.customer, address: visit.address, date: visit.scheduledAt, status: visit.status,
                                          progress: VisitProgress(visit: visit, captures: store.captures(for: visit.id)), followUps: visit.tasks.count)
@@ -51,6 +69,12 @@ struct VisitListView: View {
                 }
             }
             .navigationTitle("Visits")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Account", systemImage: "person.crop.circle") { isShowingAccount = true }
+                }
+            }
+            .sheet(isPresented: $isShowingAccount) { AccountView() }
             .navigationDestination(for: String.self) { VisitView(visitID: $0) }
             .refreshable { await store.refresh() }
         }
@@ -85,7 +109,7 @@ struct VisitRow: View {
     var body: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(date, format: .dateTime.weekday().day().month().hour().minute())
+                Text(date, format: .dateTime.hour().minute())
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Text(customer).font(.title3.bold())
@@ -141,6 +165,38 @@ struct UnsentCaptureRow: View {
         }
         .confirmationDialog("This file was never sent to your office. Delete it?", isPresented: $isConfirming, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await store.discard(capture) } }
+        }
+    }
+}
+
+struct AccountView: View {
+    @Environment(FieldStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var isPairing = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let connection = store.connection {
+                    Section("Connected") {
+                        LabeledContent("Name", value: connection.name)
+                        LabeledContent("Office", value: connection.server.host() ?? connection.server.absoluteString)
+                    }
+                }
+                Section {
+                    LabeledContent("Files waiting to be sent", value: "\(store.waitingCount)")
+                    LabeledContent("Connection", value: store.isOnline ? String(localized: "Online") : String(localized: "Offline"))
+                } footer: {
+                    Text("Photos and recordings stay on this phone until your office has them.")
+                }
+                Section {
+                    Button("Connect with a new code") { isPairing = true }
+                }
+            }
+            .navigationTitle("Account")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(isPresented: $isPairing) { PairingView(server: store.connection?.server.absoluteString ?? "", code: "") }
         }
     }
 }

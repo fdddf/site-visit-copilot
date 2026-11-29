@@ -10,7 +10,11 @@ import {
 } from "@svc/core";
 import { CONCURRENCY, DIRS, flag, opt } from "./env.js";
 
-type Check = { visit: string; kind: "item" | "slot" | "flag" | "no_flag"; name: string; pass: boolean; wrongFill: boolean; detail: string; confidence?: number };
+const STATUS: Record<string, string> = { filled: "filled in", missing: "marked as missing", conflict: "shown as a conflict", needs_human: "left for the planner", stage_error: "failed", not_applicable: "hidden" };
+const say = (status: string) => STATUS[status] ?? status;
+const either = (list: string[]) => list.join(" or ");
+
+type Check = { got?: string; expected?: string; visit: string; kind: "item" | "slot" | "flag" | "no_flag"; name: string; pass: boolean; wrongFill: boolean; detail: string; confidence?: number };
 const checks: Check[] = [];
 const models = stageModelsFromEnv();
 let stageErrors = 0;
@@ -44,6 +48,8 @@ for (const id of (opt("visits") ?? "v1,v2,v3").split(",")) {
     const statusOk = exp.status.includes(got.status);
     checks.push({
       visit: id, kind: "item", name: item.title, pass: statusOk && valueOk, wrongFill: got.value !== null && !valueOk, confidence: got.value ? got.confidence : undefined,
+      got: `${say(got.status)}${got.value ? `: ${got.value.text || chosen.join(" + ")}` : ""}`,
+      expected: `${either(exp.status.map(say))}${exp.options ? `: ${exp.options.join(exp.exact ? " + " : " or ")}` : ""}`,
       detail: `got ${got.status} "${got.value ? got.value.text || chosen.join(" + ") : "—"}" [${got.rule}], expected ${exp.status.join("|")} ${(exp.options ?? exp.contains ?? ["—"]).join(" / ")}`,
     });
   }
@@ -61,13 +67,14 @@ for (const id of (opt("visits") ?? "v1,v2,v3").split(",")) {
     checks.push({
       visit: id, kind: "slot", name: slotDefs.get(partId)!.partTitle, pass: statusOk && !lacking.length && !forbidden.length,
       wrongFill: forbidden.length > 0 || (got.status === "filled" && !statusOk),
+      got: `${say(got.status)} with ${got.photoIds.length} photos`, expected: either(exp.status.map(say)),
       detail: `got ${got.status} [${got.photoIds.join(" ")}], expected ${exp.status.join("|")}${lacking.length ? `, lacks ${lacking}` : ""}${forbidden.length ? `, must not contain ${forbidden}` : ""}`,
     });
   }
 
   const types = new Set(stage3.flags.map((f) => f.type));
-  for (const t of visit.expected.flags) checks.push({ visit: id, kind: "flag", name: t, pass: types.has(t), wrongFill: false, detail: "flag not raised" });
-  for (const t of visit.expected.mustNotFlag) checks.push({ visit: id, kind: "no_flag", name: t, pass: !types.has(t), wrongFill: false, detail: "false alarm" });
+  for (const t of visit.expected.flags) checks.push({ visit: id, kind: "flag", name: t, pass: types.has(t), wrongFill: false, got: "not raised", expected: "raised", detail: "flag not raised" });
+  for (const t of visit.expected.mustNotFlag) checks.push({ visit: id, kind: "no_flag", name: t, pass: !types.has(t), wrongFill: false, got: "raised", expected: "not raised", detail: "false alarm" });
 }
 
 console.log("\n── failures ──");
@@ -88,6 +95,12 @@ console.log(`wrong fills: ${wrong} · stage errors: ${stageErrors}`);
 
 await mkdir("out", { recursive: true });
 await writeFile("out/eval.json", JSON.stringify({ models, checks }, null, 2));
+// Shown under "Quality", also in the cloud. Answers are only included where a check failed.
+if (!opt("visits") && !stageErrors)
+  await writeFile("fixtures/eval-report.json", `${JSON.stringify({
+    model: models.stage3.model,
+    checks: checks.map(({ visit, kind, name, pass, wrongFill, got, expected }) => ({ visit, kind, name, pass, wrongFill, ...(pass ? {} : { got, expected }) })),
+  }, null, 1)}\n`);
 await clickhouseInsert("eval_results", checks.map((c) => ({
   run_id: runId, model: models.stage3.model, prompts, visit_id: c.visit, kind: c.kind, name: c.name, pass: c.pass, wrong_fill: c.wrongFill, confidence: c.confidence ?? null,
 })));

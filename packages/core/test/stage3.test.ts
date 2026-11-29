@@ -134,6 +134,8 @@ test("a human answer stays, and only evidence added later raises an alert", () =
 
 test("claim ids are removed from texts for planners", () => {
   assert.equal(withoutClaimIds("Old meter (t3_c022) and one meter (t3_c024, note1_c001). Pipe (copper)."), "Old meter and one meter. Pipe (copper).");
+  assert.equal(withoutClaimIds("The box is closed in photo_003 (photo_003, t1_c016)."), "The box is closed in the photo.");
+  assert.equal(withoutClaimIds("Photos 002 and photo_004 show it; photo_002 indicates"), "Photos 002 and the photo show it; the photo indicates");
 });
 
 test("signatures are never offered to the model", () => {

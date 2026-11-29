@@ -9,7 +9,7 @@ export type VisitCard = {
 export type Step = { kind: "photo" | "question"; id: string; title: string; detail: string; retake: boolean };
 export type Asset = {
   id: string; kind: "photo" | "voice" | "transcript"; label: string; name: string; capturedAt: string; slot: string | null; transcript?: string | null;
-  check: { verdict: string; message: string } | null;
+  check: { verdict: string; message: string; fits?: string[] } | null;
 };
 export type Task = { id: string; kind: "photo" | "question"; title: string; instructions: string; status: "open" | "done" | "cancelled"; created_at: string };
 export type Activity = { id: number; actor: string; type: string; data: Record<string, unknown>; created_at: string };
@@ -25,7 +25,7 @@ export type Team = {
 };
 export type Rule = { title: string; url: string; excerpt: string };
 export type Lab = {
-  evalReport: null | { checks: Array<{ visit: string; kind: string; name: string; pass: boolean; wrongFill: boolean; detail: string }> };
+  evalReport: null | { checks: Array<{ visit: string; kind: string; name: string; pass: boolean; wrongFill: boolean; got?: string; expected?: string }> };
   clickhouseError?: string;
   clickhouse: null | {
     stages: Array<{ stage: string; calls: number; cached: number; errors: number; p50_ms: number; p95_ms: number; input_tokens: number; output_tokens: number }>;
@@ -66,6 +66,7 @@ export const api = {
   createVisit: (v: { customer: string; address: string; scheduledAt: string; assigneeId: string | null; checklist?: unknown }) => request<{ id: string }>("POST", "/visits", v),
   visit: (id: string) => request<Visit>("GET", visit(id)),
   act: (id: string, action: "analyse" | "reopen") => request<Visit>("POST", visit(id, `/${action}`)),
+  details: (id: string, v: { customer: string; address: string; scheduledAt: string }) => request<Visit>("POST", visit(id, "/details"), v),
   approve: (id: string, acceptOpen: boolean) => request<Visit>("POST", visit(id, "/approve"), { acceptOpen }),
   assign: (id: string, assigneeId: string | null) => request<Visit>("POST", visit(id, "/assign"), { assigneeId }),
   sendBack: (id: string, tasks: Array<{ kind: Step["kind"]; targetId: string; instructions: string }>) => request<Visit>("POST", visit(id, "/send-back"), { tasks }),
